@@ -116,6 +116,70 @@ static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float
 /* ---- joints of the ground ----
  * The game's ground is made of tiles whose pictures do not quite go on into each other. The DS's coarse pixels hide it; drawn sharply it is a
  * line. Along such an edge each tile's picture is drawn a little way onto the other, fading out from a half: together a soft change. */
+/* ---- layers ----
+ * Eyes are often faces of their own, a hair's breadth in front of the head. Were the head's face to curve outwards, it would come through them. So a
+ * face with another lying close over it, or that lies so itself, keeps its flat shape; it is still shaded as part of a curve. */
+#define BINS_X 48
+#define BINS_Y 36
+static u8 layered[MAX_TRI];
+static struct { u32 tri, next; } bin_item[MAX_TRI * 6];
+static u32 bin_at[BINS_Y][BINS_X];
+static void find_layers(const Geo *g, u32 nt, u32 ne, const int *flat, const Mesh *m) {
+    static float s[MAX_TRI][3][3];              /* on the picture: x, y, and one over the distance */
+    static u8 in[MAX_TRI];
+    u32 ni = 0;
+    memset(layered, 0, nt); memset(bin_at, 0xFF, sizeof bin_at);
+    for (u32 t = 0; t < nt; t++) {
+        const Tri *T = &tri[t];
+        const GeoPoly *p = &g->poly[T->poly];
+        const float *P = m->proj[p->proj];
+        in[t] = 0;
+        if (T->dup != -1 || p->hidden || flat[p->proj] || (p->attr >> 4 & 3) == 3) continue;
+        float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+        int c = 0;
+        for (; c < 3; c++) {
+            V3 a = pos[T->v[c]];
+            if (a.z > -1e-3f) break;
+            s[t][c][2] = -1 / a.z;
+            s[t][c][0] = (a.x * P[0] * s[t][c][2] / (P[11] != 0 ? fabsf(P[11]) : 1) + 1.3f) * (BINS_X / 2.6f); s[t][c][1] = (a.y * P[5] * s[t][c][2] / (P[11] != 0 ? fabsf(P[11]) : 1) + 1.3f) * (BINS_Y / 2.6f);
+            for (int k = 0; k < 2; k++) { if (s[t][c][k] < lo[k]) lo[k] = s[t][c][k]; if (s[t][c][k] > hi[k]) hi[k] = s[t][c][k]; }
+        }
+        if (c < 3 || hi[0] < 0 || hi[1] < 0 || lo[0] >= BINS_X || lo[1] >= BINS_Y) continue;
+        int x0 = lo[0] < 0 ? 0 : (int)lo[0], x1 = hi[0] >= BINS_X ? BINS_X - 1 : (int)hi[0], y0 = lo[1] < 0 ? 0 : (int)lo[1], y1 = hi[1] >= BINS_Y ? BINS_Y - 1 : (int)hi[1];
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) > 60) continue;       /* large and near: a floor or a wall */
+        in[t] = 1;
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (ni < MAX_TRI * 6) { bin_item[ni].tri = t; bin_item[ni].next = bin_at[y][x]; bin_at[y][x] = ni++; }
+    }
+    static const float spot[7][3] = {{.34f, .33f, .33f}, {.9f, .05f, .05f}, {.05f, .9f, .05f}, {.05f, .05f, .9f}, {.48f, .48f, .04f}, {.04f, .48f, .48f}, {.48f, .04f, .48f}};
+    for (u32 t = 0; t < nt; t++) if (in[t]) {
+        const Tri *T = &tri[t];
+        for (int k = 0; k < 7; k++) {
+            float q[3] = {0, 0, 0};
+            for (int c = 0; c < 3; c++) for (int a = 0; a < 3; a++) q[a] += spot[k][c] * s[t][c][a];
+            if (q[0] < 0 || q[1] < 0 || q[0] >= BINS_X || q[1] >= BINS_Y) continue;
+            for (u32 i = bin_at[(int)q[1]][(int)q[0]]; i != ~0u; i = bin_item[i].next) {
+                u32 o = bin_item[i].tri;
+                const Tri *O = &tri[o];
+                if (o == t || (!T->soft && !O->soft) || (layered[t] && layered[o]) || dot3(T->n, O->n) < .9f) continue;
+                const float (*z)[3] = (const float (*)[3])s[o];
+                float den = (z[1][0] - z[0][0]) * (z[2][1] - z[0][1]) - (z[2][0] - z[0][0]) * (z[1][1] - z[0][1]);
+                if (fabsf(den) < 1e-9f) continue;
+                float X = q[0] - z[0][0], Y = q[1] - z[0][1], b = (X * (z[2][1] - z[0][1]) - (z[2][0] - z[0][0]) * Y) / den, c = ((z[1][0] - z[0][0]) * Y - X * (z[1][1] - z[0][1])) / den;
+                if (b < 0 || c < 0 || b + c > 1) continue;
+                float w = 1 / (z[0][2] + b * (z[1][2] - z[0][2]) + c * (z[2][2] - z[0][2])) - 1 / q[2], big = 0;        /* how much further off the other one is there */
+                const Tri *S[2] = {T, O};
+                for (int a = 0; a < 2; a++) for (int e = 0; e < 3; e++) { V3 d = sub3(pos[S[a]->v[e]], pos[S[a]->v[(e + 1) % 3]]); float l = dot3(d, d); if (l > big) big = l; }
+                if (fabsf(w) < .1f * sqrtf(big)) layered[t] = layered[o] = 1;
+            }
+        }
+    }
+    for (u32 e = 0; e < ne; e++) {
+        const Edge *E = &edge[e];
+        if (E->n != 2 || E->bad || (!layered[E->tri[0]] && !layered[E->tri[1]])) continue;
+        tri[E->tri[0]].soft &= (u8)~(1 << E->side[0]); tri[E->tri[1]].soft &= (u8)~(1 << E->side[1]);
+    }
+}
+
 typedef struct { u32 a, b; u8 side; } Joint;            /* triangle a's picture onto triangle b, over b's edge `side` */
 static Joint joint[MAX_TRI];
 static u32 njoint;
@@ -227,6 +291,12 @@ void mesh_unroll(const float *roll, const float *p, float *f) {
     float y = p[1] - roll[0], z = p[2] - roll[1];
     f[0] = p[0]; f[1] = sqrtf(y * y + z * z) - roll[2]; f[2] = roll[2] * atan2f(z, y);
 }
+static int is_late(const GeoPoly *P, u32 disp) {        /* gpu3d_render.c's late_pass */
+    u32 alpha = (P->attr >> 16) & 31, mode = (P->attr >> 4) & 3, fmt = (P->tex >> 26) & 7;
+    if (alpha && alpha < 31) return 1;
+    if (!(disp & 1) || (fmt != 1 && fmt != 6)) return 0;
+    return mode != 1 && !(mode == 3 && !((P->attr >> 24) & 63));
+}
 /* Which polygons are ground of a scene wrapped round a cylinder, if it is such a scene (rooms are not). The game turns whole blocks of ground
  * about the cylinder's axis, so a block's matrix tells exactly where that is and how far it has turned; anything less exact makes shadows tremble. */
 static u8 level_[GEO_POLYS], kind_of[GEO_MTX];
@@ -268,24 +338,18 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
     }
 }
 
-static int is_late(const GeoPoly *P, u32 disp) {        /* gpu3d_render.c's late_pass */
-    u32 alpha = (P->attr >> 16) & 31, mode = (P->attr >> 4) & 3, fmt = (P->tex >> 26) & 7;
-    if (alpha && alpha < 31) return 1;
-    if (!(disp & 1) || (fmt != 1 && fmt != 6)) return 0;
-    return mode != 1 && !(mode == 3 && !((P->attr >> 24) & 63));
-}
 static int by_key(const void *a, const void *b) { u64 x = *(const u64 *)a, y = *(const u64 *)b; return (x > y) - (x < y); }
 
 void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
-    static float inv[GEO_PROJ][16];
+    static float inv[GEO_PROJ][16], view[GEO_PROJ][12];
     int flat[GEO_PROJ];
     u32 use[GEO_PROJ] = {0};
     memset(m, 0, sizeof *m);
     for (u32 k = 0; k < g->nproj; k++) {
         float *P = m->proj[k];
         for (int i = 0; i < 16; i++) P[i] = (float)g->proj[k][i] / 4096.0f;
-        flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f;
-        if (invert(P, inv[k])) { flat[k] = 2; for (int i = 0; i < 16; i++) P[i] = inv[k][i] = i % 5 == 0; }
+flat[k] = fabsf(P[3]) + fabsf(P[7]) + fabsf(P[11]) < 1e-6f ? 1 : scene_camera(g->proj[k], P, view[k]) ? 3 : 0;
+        if (flat[k] && invert(P, inv[k])) { flat[k] = 2; for (int i = 0; i < 16; i++) P[i] = inv[k][i] = i % 5 == 0; }
     }
     /* places: vertices with the same clip coordinates are one */
     memset(weld_tab, 0xFF, sizeof weld_tab);
@@ -300,9 +364,9 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
             vw = fabsf(vw) > 1e-9f ? 1 / vw : 1;
             if (flat[p->proj] == 2) vw = 1;
             const float *P = m->proj[p->proj];
-            if (fabsf(P[3]) + fabsf(P[7]) + fabsf(P[15]) + fabsf(P[1]) + fabsf(P[4]) < 1e-6f && fabsf(P[11]) > .5f && P[0] != 0 && P[5] != 0 && P[12] == 0 && P[13] == 0) {
-                /* A plain view: w is the distance. The way round by z takes the difference of two nearly equal, rounded numbers times eight, and
-                 * everything trembles by a third of a hundredth from picture to picture. */
+            if (!flat[p->proj]) {
+                /* w is the distance. The way round by z takes the difference of two nearly equal, rounded numbers times eight, and everything trembles
+                 * by a third of a hundredth from picture to picture. */
                 float d = w / P[11];
                 pos[v] = (V3){(x - d * P[8]) / P[0], (y - d * P[9]) / P[5], d};
             } else
@@ -374,8 +438,15 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
             root_[find_root(a)] = find_root(b);
         }
     }
+    if (set->round) find_layers(g, nt, ne, flat, m);
     find_joints(g, ne);
     find_floor(g, set, m);
+    if (m->roll[2] <= 0) {
+        static u8 use[GEO_POLYS];
+        for (u32 i = 0; i < g->npoly; i++) use[i] = !flat[g->poly[i].proj] && (g->poly[i].attr >> 4 & 3) != 3 && !is_late(&g->poly[i], disp) && (g->poly[i].attr >> 16 & 31) == 31;
+        scene_read(g, (const float (*)[3])pos, view[0], use, set, m);
+        for (u32 i = 0; i < g->npoly; i++) if (use[i] > 1) level_[i] = use[i] == 2 ? 3 : 2;
+    } else { m->fade = 1; m->body = 2.2f; m->up[1] = 1; }
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
@@ -433,7 +504,7 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
                 MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
                 if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->floor != level_[tri[joint[k].a].poly] || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
                     last = &runs[m->nrun++];
-                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], nout, 0};
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], 0, nout, 0};
                 }
                 draw_joint(g, &joint[k]);
                 last->count = nout - last->first;
@@ -454,7 +525,7 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
         if (line && p->hidden) continue;
         HdTex *tex = g->tex[i];
         u32 attr = p->attr & 0x3F1FF8F0u;
-        u8 fl = (u8)(flat[p->proj] != 0 | (line ? 2 : 0));
+        u8 fl = (u8)((flat[p->proj] != 0) | (line ? 2 : 0));
         u8 wrap = (u8)(p->tex >> 16 & 15), seam = ground[i] ? 2 : 0, lim[4] = {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT};
         if (tex) {
             /* Where a polygon ends just at the texture's edge, or at a border between two pictures that share one (in eighths of the texture's own
@@ -477,8 +548,10 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
         }
         if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
             cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], nout, 0};
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], 0, nout, 0};
         }
+        if (!cur->count) cur->dark = 1;
+        for (u32 v = p->first; v < p->first + (u32)p->n; v++) cur->dark &= g->vtx[v].r < 12 && g->vtx[v].g < 12 && g->vtx[v].b < 12;
         float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0;
         if (line) {
             const u32 n = p->n;

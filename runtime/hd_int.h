@@ -65,6 +65,7 @@ typedef struct {
     int has3d;
     HdRec rec[2][SCREEN_H][SCREEN_W];
     HdLine line[2][SCREEN_H];
+    int turns;                  /* the 3D is on one screen and the other in turn, frame by frame, and the other shows a small copy of its last one */
 } HdSnap;
 
 /* hd_raster.c: snap's polygons, 1 << shift times the DS's size, into g (color, depth, pattr given) */
@@ -84,14 +85,21 @@ extern u32 hd_tex_made;
 /* hd_mesh.c: the scene as triangles in view space, sorted into runs that are drawn alike */
 #define NO_LIMIT 255
 typedef struct { float p[3], n[3], uv[2]; u8 c[4]; float f[3]; } MeshVtx;      /* f: the place as if the ground were flat */
-typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4], floor; u32 first, count; } MeshRun;
+typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4], floor, dark; u32 first, count; } MeshRun;
 /* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. lim: the part of the texture used, left, right, top,
  * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
- * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. floor: 1 ground that things lie on: drawn as if a little further off, and
- * without a shadow of its own; 2 someone who moves about */
-typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2]; } Mesh;
+ * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. dark: every colour in it nearly black. floor: 1 ground that things lie on: drawn as if a little further off, and
+ * without a shadow of its own; 2 someone who moves about; 3 a painted sky, which casts no shadow */
+typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2];
+    float sun[3], up[3], home[3], fade, closed, body; } Mesh;       /* the last line from hd_scene.c, all in front of the camera: towards the sun, up, a fixed place of the world,
+                                                                 * how much of the sun there is to be (0: none), how much of the ground it would not reach,
+                                                                 * and how large a body is at most that does not shade itself */
 /* roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
+int scene_camera(const s32 *raw, float *P, float *view);                /* hd_scene.c: a projection taken apart; 1 if it has no eye */
+void scene_read(const Geo *g, const float (*pos)[3], const float *views, u8 *use, const HdSettings *set, Mesh *m);
+void scene_forget(void);
+void scene_view(int which);                              /* the view of the next picture, 0 or 1, each followed by itself */
 void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
 /* hd_gl.c: everything on the drawing thread */

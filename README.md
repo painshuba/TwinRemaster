@@ -35,6 +35,8 @@ steps in when there is no OpenGL ES 3, without the new effects.
 
 - Wide screen shows what the game sends. A game that leaves out things beyond the DS's screen has them appear at the sides. Menus and other 2D pictures stay 4:3.
 - The sun's direction is a guess for games without a profile, and their own blob shadows stay. In a game whose camera turns, the shadows turn with it.
+- Any game is drawn this way, without being tuned for: its camera, its ground, a painted sky and closed rooms are told from what it sends. Where a sun would not fit, or nothing is sure, there is none. Tried in play: Animal Crossing: Wild World (which has a profile of its own), Super Mario 64 DS, Phantom Hourglass, Pokémon White, Metroid Prime Hunters, New Super Mario Bros. and Chibi-Robo: Park Patrol.
+- Wide screen is for 3D. Where flat pictures reach the edges the DS's own shape stays. Games may leave out things just outside the DS's narrower view, which then come in at the sides.
 - Textures are filtered, not repainted by AI. 2D art keeps its pixels, or is rounded off, not redrawn.
 - Games that show 3D on both screens at once copy one of them through video memory: that one stays at the DS's resolution.
 - All of TwinNative's gaps: no Wi-Fi, microphone, DSi-only games or save states; timing is approximate; copy protection is untested.
@@ -48,7 +50,7 @@ steps in when there is no OpenGL ES 3, without the new effects.
 
 The emulated DS is not changed: it still makes its own picture, which games can read back. Beside that, `gpu3d_render.c` and `gpu2d.c` note what each frame
 is made of. `runtime/hd.c` draws the large picture from the notes on a thread of its own: `hd_mesh.c` rebuilds the scene in front of the camera from the polygons as the game sent them, and rounds it;
-`hd_gl.c` draws it with OpenGL ES, and enlarges and paints each texture in the frame that first shows it, so nothing has to be prepared; `hd_tex.c` finds the textures and keeps them as PNG. `hd_raster.c` is the processor's version.
+`hd_gl.c` draws it with OpenGL ES, and enlarges and paints each texture in the frame that first shows it, so nothing has to be prepared; `hd_tex.c` finds the textures and keeps them as PNG. `hd_scene.c` follows the camera and decides about the sun. `hd_raster.c` is the processor's version.
 
 `make test` on Linux, with clang, lld, llvm, zlib and Pillow, runs TwinNative's tests and `tests/test_hd.c`.
 

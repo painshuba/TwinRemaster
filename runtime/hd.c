@@ -134,8 +134,16 @@ void hd_capture3d(Nds *s, const G3dList *L, const u64 *order, u32 nop) {
 
 void hd_submit(Nds *s) {
     if (gl_on) memcpy(cur->fb, s->fb, sizeof cur->fb);
+    static int side[4], shown;          /* which screen had the 3D lately */
+    int n3 = 0;
+    for (int y = 0; y < SCREEN_H; y++) n3 += cur->line[0][y].is3d;
+    for (int i = 3; i; i--) side[i] = side[i - 1];
+    side[0] = cur->has3d && n3 > SCREEN_H / 2 ? 1 + cur->line[0][SCREEN_H / 2].screen : 0;
+    cur->turns = side[0] && side[1] && side[0] != side[1] && side[1] != side[2] && side[2] && side[2] != side[3] && side[3];
+    /* a drawing thread that takes every second frame must not get only those of one screen */
+    int skip = cur->turns && shown == side[0];
     pthread_mutex_lock(&mu);
-    if (!pending && spares) { pending = cur; cur = spare[--spares]; cur->has3d = 0; pthread_cond_signal(&cv); }
+    if (!pending && spares && !skip) { shown = side[0]; pending = cur; cur = spare[--spares]; cur->has3d = 0; pthread_cond_signal(&cv); }
     /* else the drawing thread is behind: this frame is not shown, and its notes are written over */
     pthread_mutex_unlock(&mu);
 }
@@ -384,6 +392,7 @@ static void *draw_thread(void *arg) {
                 }
                 hd_workers_run(24, band_mix, &C);
             }
+            if (n->turns && front >= 0 && out[front].scale == 1 << shift) { int k = !(n->line[0][96].screen & 1); memcpy(out[o].px[k], out[front].px[k], (size_t)SCREEN_W * SCREEN_H * 4 << 2 * shift); }
             out[o].scale = 1 << shift;
         }
         s64 t1 = clock_ns();
@@ -405,6 +414,7 @@ void hd_start(void (*ready)(void)) {
     if (running) return;
     cur = calloc(1, sizeof *cur); spare[0] = calloc(1, sizeof *cur); spare[1] = calloc(1, sizeof *cur);
     spares = 2;
+    scene_forget();
     ready_fn = ready; quit = 0;
     pthread_attr_t at;
     pthread_attr_init(&at);
