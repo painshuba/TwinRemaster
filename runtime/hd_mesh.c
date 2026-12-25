@@ -222,6 +222,44 @@ static void draw_joint(const Geo *g, const Joint *J) {
     }
 }
 
+void mesh_unroll(const float *roll, const float *p, float *f) {
+    if (roll[2] <= 0) { memcpy(f, p, 3 * sizeof *f); return; }
+    float y = p[1] - roll[0], z = p[2] - roll[1];
+    f[0] = p[0]; f[1] = sqrtf(y * y + z * z) - roll[2]; f[2] = roll[2] * atan2f(z, y);
+}
+/* Which polygons are ground of a scene wrapped round a cylinder, if it is such a scene (rooms are not). The game turns whole blocks of ground
+ * about the cylinder's axis, so a block's matrix tells exactly where that is and how far it has turned; anything less exact makes shadows tremble. */
+static u8 level_[GEO_POLYS];
+static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
+    static u16 uses[GEO_MTX];
+    const float *C = set->roll;
+    u32 best = 0;
+    memset(level_, 0, g->npoly);
+    if (C[2] <= 0) return;
+    memset(uses, 0, g->nmtx * sizeof *uses);
+    for (u32 i = 0; i < g->npoly; i++) if (!g->poly[i].hidden && g->poly[i].proj == m->main_proj) uses[g->poly[i].mtx]++;
+    for (u32 k = 0; k < g->nmtx; k++) {
+        const s32 *M = g->mtx[k];
+        if (fabsf((float)M[13] / 4096 - C[0]) < 1 && fabsf((float)M[14] / 4096 - C[1]) < 1 && abs(M[1]) + abs(M[2]) + abs(M[4]) + abs(M[8]) < 64 && uses[k] > uses[best]) best = k;
+        else if (k == best) uses[k] = 0;
+    }
+    if (!g->nmtx || uses[best] < 8) return;
+    const s32 *M = g->mtx[best];
+    m->roll[0] = (float)M[13] / 4096; m->roll[1] = (float)M[14] / 4096; m->roll[2] = C[2];
+    m->at[0] = (float)M[12] / 4096; m->at[1] = C[2] * atan2f((float)M[6], (float)M[5]);
+    for (u32 i = 0; i < g->npoly; i++) {
+        const GeoPoly *p = &g->poly[i];
+        if (p->hidden || (p->attr >> 4 & 3) == 3 || (p->attr >> 16 & 31) != 31 || p->proj != m->main_proj || (g->tex[i] && (g->tex[i]->holes || !g->tex[i]->cutout))) continue;
+        level_[i] = first_tri[i] < first_tri[i + 1];
+        for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) {
+            const Tri *T = &tri[t];
+            V3 a = pos[T->v[0]], b = pos[T->v[1]], d = pos[T->v[2]];
+            float y = (a.y + b.y + d.y) / 3 - m->roll[0], z = (a.z + b.z + d.z) / 3 - m->roll[1];
+            if (T->dup == -2 || T->n.y * y + T->n.z * z < .95f * sqrtf(y * y + z * z)) level_[i] = 0;
+        }
+    }
+}
+
 static int is_late(const GeoPoly *P, u32 disp) {        /* gpu3d_render.c's late_pass */
     u32 alpha = (P->attr >> 16) & 31, mode = (P->attr >> 4) & 3, fmt = (P->tex >> 26) & 7;
     if (alpha && alpha < 31) return 1;
@@ -253,6 +291,13 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
             float vw = x * I[3] + y * I[7] + z * I[11] + w * I[15];
             vw = fabsf(vw) > 1e-9f ? 1 / vw : 1;
             if (flat[p->proj] == 2) vw = 1;
+            const float *P = m->proj[p->proj];
+            if (fabsf(P[3]) + fabsf(P[7]) + fabsf(P[15]) + fabsf(P[1]) + fabsf(P[4]) < 1e-6f && fabsf(P[11]) > .5f && P[0] != 0 && P[5] != 0 && P[12] == 0 && P[13] == 0) {
+                /* A plain view: w is the distance. The way round by z takes the difference of two nearly equal, rounded numbers times eight, and
+                 * everything trembles by a third of a hundredth from picture to picture. */
+                float d = w / P[11];
+                pos[v] = (V3){(x - d * P[8]) / P[0], (y - d * P[9]) / P[5], d};
+            } else
             pos[v] = (V3){(x * I[0] + y * I[4] + z * I[8] + w * I[12]) * vw, (x * I[1] + y * I[5] + z * I[9] + w * I[13]) * vw, (x * I[2] + y * I[6] + z * I[10] + w * I[14]) * vw};
             u32 h = h32((u32)q->x, (u32)q->y, (u32)q->z, (u32)q->w) & 65535;
             for (;; h = (h + 1) & 65535) {
@@ -322,6 +367,7 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
         }
     }
     find_joints(g, ne);
+    find_floor(g, set, m);
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
@@ -361,7 +407,9 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
     }
     qsort(order, g->npoly, sizeof *order, by_key);
     nout = 0;
-    int level = !set->round ? 1 : nt < 7000 ? 3 : 2;
+    static int fine = 1;                /* with a gap between the two, or shapes would change back and forth in a scene near the limit */
+    if (nt > 7000) fine = 0; else if (nt < 5500) fine = 1;
+    int level = !set->round ? 1 : fine ? 3 : 2;
     MeshRun *cur = 0;
     int joints = set->textures != HD_TEX_ORIGINAL && njoint;
     for (u32 o = 0; o < g->npoly; o++) {
@@ -375,9 +423,9 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
                 const GeoPoly *q = &g->poly[tri[joint[k].a].poly];
                 HdTex *t = g->tex[tri[joint[k].a].poly];
                 MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
-                if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
+                if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->floor != level_[tri[joint[k].a].poly] || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
                     last = &runs[m->nrun++];
-                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, nout, 0};
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, level_[tri[joint[k].a].poly], nout, 0};
                 }
                 draw_joint(g, &joint[k]);
                 last->count = nout - last->first;
@@ -419,9 +467,9 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
                 }
             }
         }
-        if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
+        if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->floor != level_[i] || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
             cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, nout, 0};
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, level_[i], nout, 0};
         }
         float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0;
         if (line) {
@@ -435,5 +483,6 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
         } else for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) patch(g, &tri[t], t, level, iw, ih);
         cur->count = nout - cur->first;
     }
+    for (u32 i = 0; i < nout; i++) mesh_unroll(m->roll, out[i].p, out[i].f);       /* not on the chip, whose arc tangent is too coarse */
     m->v = out; m->nv = nout; m->run = runs;
 }

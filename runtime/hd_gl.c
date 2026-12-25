@@ -19,18 +19,19 @@ static EGLSurface idle, win[2];
 #define PREC "precision highp float;precision highp int;precision highp usampler2D;precision highp sampler2D;precision highp sampler2DShadow;\n"
 static const char vs_full[] = HEAD "out vec2 q;void main(){vec2 p=vec2(float(gl_VertexID&1)*4.-1.,float(gl_VertexID>>1)*4.-1.);q=p*.5+.5;gl_Position=vec4(p,0.,1.);}";
 
+/* f: for the sun a world wrapped round a cylinder is laid out flat, or its shadows would swing as things roll towards the viewer */
 static const char vs_scene[] = PREC
-"layout(location=0)in vec3 p;layout(location=1)in vec3 n;layout(location=2)in vec2 uv;layout(location=3)in vec4 c;\n"
-"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;\n"
-"out vec3 vn;out vec2 t;out vec4 col;out float w;out vec3 sp;out vec3 pos;\n"
+"layout(location=0)in vec3 p;layout(location=1)in vec3 n;layout(location=2)in vec2 uv;layout(location=3)in vec4 c;layout(location=4)in vec3 f0;\n"
+"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;uniform vec3 roll;uniform float ground;\n"
+"out vec3 vn;out vec3 fn;out vec2 t;out vec4 col;out float w;out float wd;out vec3 sp;out vec3 pos;\n"
 "void main(){vec4 k=P*vec4(p,1.);\n"
-/* a layer lying on another: as if that much nearer, by the distance the DS allows */
-"if(pull.x>0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z,k.w);vn=n;t=uv;col=c;w=k.w;pos=p;sp=(L*vec4(p+n*bias,1.)).xyz*.5+.5;}";
+/* a layer lying on another: as if that much nearer, by the distance the DS allows; the ground: a little further off than what lies on it */
+"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;pos=p;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias,1.)).xyz*.5+.5;}";
 static const char fs_scene[] = PREC
-"in vec3 vn;in vec2 t;in vec4 col;in float w;in vec3 sp;in vec3 pos;\n"
+"in vec3 vn;in vec3 fn;in vec2 t;in vec4 col;in float w;in float wd;in vec3 sp;in vec3 pos;\n"
 "layout(location=0)out vec4 o;layout(location=1)out vec4 a1;\n"
 "uniform sampler2D tex;uniform sampler2DShadow sh;uniform vec3 toon[32];uniform float noise;\n"
-"uniform int mode,hastex,high,cutout,part,lit;uniform float alpha,ref,id,shade,smap;uniform vec3 sun;uniform vec4 lim;\n"
+"uniform int mode,hastex,high,cutout,part,lit;uniform float alpha,ref,id,shade,smap;uniform vec3 sun;uniform vec4 lim;uniform float ground;\n"
 /* nine reads that weigh 5 x 5 places of the map like a tent: no steps, wherever its grid lies */
 "float soft(vec3 p){vec2 u=p.xy/smap,b=floor(u+.5),f=u+.5-b;vec2 a0=4.-3.*f,a1=vec2(7.),a2=1.+3.*f;b-=.5;\n"
 " vec3 ux=vec3((3.-2.*f.x)/a0.x-2.,(3.+f.x)/7.,f.x/a2.x+2.),uy=vec3((3.-2.*f.y)/a0.y-2.,(3.+f.y)/7.,f.y/a2.y+2.),wx=vec3(a0.x,a1.x,a2.x),wy=vec3(a0.y,a1.y,a2.y);float s=0.;\n"
@@ -55,29 +56,30 @@ static const char fs_scene[] = PREC
 " if(a<=ref)discard;\n"
 " if(part==1&&a<.985)discard;if(part==2&&a>=.985)discard;\n"
 " vec3 N=normalize(vn);\n"
-" if(lit==1&&shade>0.){float d=dot(N,sun),s=1.;\n"
+" if(lit==1&&shade>0.){float d=dot(normalize(fn),sun),s=1.;\n"
 "  if(all(greaterThan(sp,vec3(0.)))&&all(lessThan(sp,vec3(1.)))){s=soft(sp);}\n"
 "  s=min(s,smoothstep(-.1,.3,d));r*=1.+shade*(.22*s-(1.-s));}\n"
-" if(part==3)a*=smoothstep(0.,1.,col.a)/smoothstep(0.,1.,.502)*.5;o=vec4(r*a,a);a1=vec4(N.xy,lit==1?w:-w,id+(N.z<0.?512.:0.));\n"
+" if(part==3)a*=smoothstep(0.,1.,col.a)/smoothstep(0.,1.,.502)*.5;o=vec4(r*a,a);a1=vec4(N.xy,lit==1?w:-w,id+(N.z<0.?512.:0.)+ground*1024.);\n"
 "#ifdef DEPTHW\n"
-" gl_FragDepth=(w+noise*(fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233)))*43758.5453)-.5))/4096.;\n"
+" gl_FragDepth=(wd+noise*(fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233)))*43758.5453)-.5))/4096.;\n"
 "#endif\n"
 "}";
-static const char vs_sun[] = HEAD "layout(location=0)in vec3 p;layout(location=2)in vec2 uv;uniform mat4 L;out vec2 t;void main(){t=uv;gl_Position=L*vec4(p,1.);}";
+static const char vs_sun[] = HEAD "layout(location=4)in vec3 f;layout(location=2)in vec2 uv;uniform mat4 L;out vec2 t;void main(){t=uv;gl_Position=L*vec4(f,1.);}";
 static const char fs_sun[] = HEAD "in vec2 t;uniform sampler2D tex;uniform int hastex;void main(){if(hastex==1&&texture(tex,t).a<.5)discard;}";
 
 /* contact shading: how much of the space above a point is filled, from the depths around it */
 static const char fs_ao[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D g,d0;uniform vec4 un;uniform vec2 asp;\n"
-/* the distance from the depth buffer, as the other copy is too coarse for a flat floor */
+/* rows of ground do not quite meet, and the step is not to be seen: ground does not shade ground.
+ * the distance from the depth buffer, as the other copy is too coarse for a flat floor */
 "float far(vec2 u){float z=texture(d0,u).r;return z>=un.w?-1.:un.z==0.?z*4096.:un.z/(z*2.-1.+asp.y);}\n"
 "vec3 at(vec2 u,float w){return vec3((u*2.-1.)*un.xy*w,-w);}\n"
 "void main(){vec4 c=texture(g,q);float w=far(q);if(c.z<=0.||c.z>5e4||w<=0.){o=vec4(1.);return;}\n"
-" vec3 N=vec3(c.xy,sqrt(max(0.,1.-dot(c.xy,c.xy))));if(c.w>=512.)N.z=-N.z;\n"
+" vec3 N=vec3(c.xy,sqrt(max(0.,1.-dot(c.xy,c.xy))));bool gr=c.w>=1024.;if((int(c.w)&512)!=0)N.z=-N.z;\n"
 " vec3 p=at(q,w);float R=.045,wr=R*2.*un.y*w,s=0.;\n"
 " ivec2 m=ivec2(gl_FragCoord.xy)&3;float ph=float((m.x*5+m.y*2+m.x*m.y*4)&15)/16.*6.2832;\n"
 " for(int i=0;i<12;i++){float k=(float(i)+.5)/12.,an=ph+float(i)*2.39996;vec2 u=q+vec2(cos(an),sin(an))*vec2(asp.x,1.)*R*sqrt(k)*(.3+.7*k);\n"
-"  float z=far(u);if(z<=0.)continue;vec3 d=at(u,z)-p;float l=length(d);\n"
+"  float z=far(u);if(z<=0.||(gr&&texture(g,u).w>=1024.))continue;vec3 d=at(u,z)-p;float l=length(d);\n"
 "  s+=max(0.,dot(d,N)/max(l,1e-6)-.12)*max(0.,1.-l/wr);}\n"
 " o=vec4(clamp(1.-s*.26,0.,1.));}";
 static const char fs_blur[] = HEAD
@@ -164,8 +166,8 @@ static const char fs_screen[] = HEAD
 typedef struct { GLuint p; GLint u[40]; } Prog;
 static int depth_w, es32;             /* es32: OpenGL ES 3.2, which can smooth edges the way this needs */
 float gl_noise;                         /* tests: depths off by up to this much, in distance, to find surfaces that share a place */
-enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_LIM, U_NOISE };
-static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "lim", "noise", 0};
+enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_LIM, U_NOISE, U_ROLL, U_GROUND };
+static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "lim", "noise", "roll", "ground", 0};
 static Prog scenes[2], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower */
 static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_post, p_rear, p_grow, p_screen;
 
@@ -314,7 +316,8 @@ int gl_open(void) {
     }
     glGenVertexArrays(1, &vao0); glGenVertexArrays(1, &vao); glBindVertexArray(vao);
     glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    for (GLuint i = 0; i < 4; i++) glEnableVertexAttribArray(i);
+    for (GLuint i = 0; i < 5; i++) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(4, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, f));
     glVertexAttribPointer(0, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, p)); glVertexAttribPointer(1, 3, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, n));
     glVertexAttribPointer(2, 2, GL_FLOAT, 0, sizeof(MeshVtx), (void *)offsetof(MeshVtx, uv)); glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, 1, sizeof(MeshVtx), (void *)offsetof(MeshVtx, c));
     t_mid = tex2d(GL_RGBA8, 1024, 1024, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_NEAREST);
@@ -400,7 +403,7 @@ static u32 rd16r(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
 static float five(u32 v) { return (float)(v & 31) / 31.0f; }
 
 /* The sun's view of what the camera sees: a matrix from view space to its map. 0 when there is nothing to cast. */
-static int sun_view(const Mesh *m, const float *sun, float *L, float *texel) {
+static int sun_view(const Mesh *m, const float *sun, const float *tile, float *L, float *texel) {
     float s[3], r[3], u[3], l = sqrtf(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
     for (int i = 0; i < 3; i++) s[i] = sun[i] / (l > 0 ? l : 1);
     r[0] = s[2]; r[1] = 0; r[2] = -s[0];
@@ -419,17 +422,17 @@ static int sun_view(const Mesh *m, const float *sun, float *L, float *texel) {
         if (pass == 2) { u32 c = 0, i = 0; while (i < 255 && (c += bin[i]) < n * 97 / 100) i++; cut = far * (float)(i + 1) / 256; }
         for (u32 k = 0; k < m->nrun; k++) {
             const MeshRun *q = &m->run[k];
-            if (q->late || q->flat) continue;
+            if (q->late || q->flat || q->seam == 1) continue;
             const float *P = m->proj[q->proj];
             for (u32 i = q->first; i < q->first + q->count; i++) {
-                const float *p = m->v[i].p;
+                const float *p = m->v[i].p, *f = m->v[i].f;
                 float w = p[0] * P[3] + p[1] * P[7] + p[2] * P[11] + P[15], x = p[0] * P[0] + p[1] * P[4] + p[2] * P[8] + P[12], y = p[0] * P[1] + p[1] * P[5] + p[2] * P[9] + P[13];
-                if (pass == 2) { float d = p[0] * s[0] + p[1] * s[1] + p[2] * s[2]; if (d < lo[2]) lo[2] = d; if (d > hi[2]) hi[2] = d; }
+                if (pass == 2) { float d = f[0] * s[0] + f[1] * s[1] + f[2] * s[2]; if (d < lo[2]) lo[2] = d; if (d > hi[2]) hi[2] = d; }
                 if (w <= 0 || fabsf(x) > w * 1.5f || fabsf(y) > w * 1.1f) continue;
                 if (pass == 0) { if (w > far) far = w; n++; }
                 else if (pass == 1) bin[(int)(w / far * 255.99f)]++;
                 else if (w <= cut) {
-                    float a = p[0] * r[0] + p[2] * r[2], b = p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
+                    float a = f[0] * r[0] + f[2] * r[2], b = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
                     if (a < lo[0]) lo[0] = a;
                     if (a > hi[0]) hi[0] = a;
                     if (b < lo[1]) lo[1] = b;
@@ -442,12 +445,18 @@ static int sun_view(const Mesh *m, const float *sun, float *L, float *texel) {
     if (sx <= 0 || sy <= 0 || sz <= 0) return 0;
     /* In steps, so that someone who walks does not move the map a little under everything else's shadow: the size by quarters of a doubling, with
      * room to shrink before it does, and the place by whole texels. */
-    static float was[2];
+    static float was[2], last[2];
+    static double gone[2];              /* how far the camera has moved, from where the tiles were in the last picture: the grid stays with the town */
+    float home[2] = {0, 0};
+    if (m->roll[2] > 0) {
+        for (int k = 0; k < 2; k++) { float d = m->at[k] - last[k], T = tile[k]; d -= T * roundf(d / T); gone[k] += d; last[k] = m->at[k]; }
+        home[0] = (float)(gone[0] * r[0] + gone[1] * r[2]); home[1] = (float)(gone[0] * u[0] + gone[1] * u[2]);
+    }
     for (int i = 0; i < 2; i++) {
         float *v = i ? &sy : &sx, step = exp2f(ceilf(log2f(*v * 1.02f) * 4) / 4);
-        if (step < was[i] && *v > was[i] * .74f) step = was[i];
+        if (step < was[i] && *v > was[i] * (m->roll[2] > 0 ? .5f : .74f)) step = was[i];
         was[i] = *v = step;
-        float t = step / SUN, c = floorf((hi[i] + lo[i]) / 2 / t) * t;
+        float t = step / SUN, o = home[i] - floorf(home[i] / t) * t, c = floorf(((hi[i] + lo[i]) / 2 - o) / t) * t + o;
         lo[i] = c - step / 2; hi[i] = c + step / 2;
     }
     *texel = (sx > sy ? sx : sy) / SUN;
@@ -479,7 +488,12 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
     glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)(m.nv * sizeof *m.v), m.v, GL_STREAM_DRAW);
 
     float L[16] = {0}, texel = 0, l = sqrtf(S->sun[0] * S->sun[0] + S->sun[1] * S->sun[1] + S->sun[2] * S->sun[2]);
-    int cast = S->shadows && sun_view(&m, S->sun, L, &texel);
+    float sun[3] = {S->sun[0] / l, S->sun[1] / l, S->sun[2] / l};
+    if (m.roll[2] > 0) {                /* turned as the ground is in the middle of the picture */
+        float c = -S->roll[0] / S->roll[2], s = sqrtf(c < 1 ? 1 - c * c : 0), y = sun[1];
+        sun[1] = y * c + sun[2] * s; sun[2] = sun[2] * c - y * s;
+    }
+    int cast = S->shadows && sun_view(&m, sun, S->tile, L, &texel);
     glDisable(GL_BLEND); glDisable(GL_STENCIL_TEST); glDisable(GL_SCISSOR_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(1); glDepthFunc(GL_LESS);
     if (cast) {
         glBindFramebuffer(GL_FRAMEBUFFER, f_sun); glViewport(0, 0, SUN, SUN); glClearDepthf(1); glClear(GL_DEPTH_BUFFER_BIT);
@@ -488,7 +502,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         for (u32 i = 0; i < m.nrun; i++) {
             const MeshRun *q = &m.run[i];
             if (q->late || q->flat || (q->attr >> 4 & 3) == 3) continue;
-            if (q->seam == 1) continue;
+            if (q->seam || q->floor) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
             use_texture(q->tex, q->wrap); glUniform1i(sunp.u[U_HASTEX], q->tex != 0 && q->tex->cutout);
             glDrawArrays(GL_TRIANGLES, (GLint)q->first, (GLsizei)q->count);
         }
@@ -526,7 +540,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
 
     glBindVertexArray(vao); glUseProgram(scene.p);
     glUniformMatrix4fv(scene.u[U_L], 1, 0, L); glUniform1f(scene.u[U_BIAS], texel * 1.5f); glUniform1f(scene.u[U_SMAP], 1.0f / SUN);
-    glUniform3f(scene.u[U_SUN], S->sun[0] / l, S->sun[1] / l, S->sun[2] / l);
+    glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
     float light = m.light * 1.6f;                       /* the game darkens its colours at night: then the sun, or moon, casts less */
     glUniform1f(scene.u[U_SHADE], cast ? S->strength * (light > 1 ? 1 : light) : 0);
     float toon[96];
@@ -577,6 +591,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         glUniform1i(scene.u[U_HASTEX], q->tex != 0); glUniform1i(scene.u[U_CUTOUT], q->tex && q->tex->cutout);
         glUniform1i(scene.u[U_LIT], !q->flat);
         glUniform1f(scene.u[U_ID], (float)(id | (edges && (alpha == 31 || line) ? 64 : 0) | (q->attr >> 15 & 1) << 7));
+        glUniform1f(scene.u[U_GROUND], q->floor);
         use_texture(q->tex, q->wrap);
         /* half a texel of the game's is kept from what must not be mixed in */
         float lim[4] = {-1e6f, -1e6f, 1e6f, 1e6f};
@@ -587,7 +602,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         int on = (q->attr >> 14 & 1) || q->seam == 1;
         const float *PP = m.proj[q->proj];
         if (on && fabsf(PP[11] + 1) < 1e-3f) { glDepthFunc(GL_LEQUAL); glDepthMask(0); glUniform3f(scene.u[U_PULL], .125f, PP[10], PP[14]); }
-        else { on = 0; glUniform3f(scene.u[U_PULL], 0, 0, 0); }
+        else { on = 0; glUniform3f(scene.u[U_PULL], q->floor && fabsf(PP[11] + 1) < 1e-3f ? -.05f : 0, PP[10], PP[14]); }
 #define DRAW() glDrawArrays(prim, (GLint)q->first, (GLsizei)q->count)
         if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
             glEnable(GL_STENCIL_TEST); glDepthMask(0);

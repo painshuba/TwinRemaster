@@ -42,6 +42,8 @@ typedef struct {
     float crease;               /* the cosine of the sharpest bend that is still smoothed */
     float strength;             /* of the shadows, 0..1 */
     int blobs;                  /* the game's own shadows are white textures in a dark colour: left out under a sun */
+    float roll[3];              /* the ground is wrapped round a cylinder: roughly its axis (height, towards the viewer) and its radius as the camera sees them; radius 0: it is flat */
+    float tile[2];              /* the size of the ground's blocks, across and along: where one is tells how far the camera has moved */
     int indoors;                /* a black background means indoors: no sun there */
 } HdSettings;
 

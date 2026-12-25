@@ -41,13 +41,14 @@ void hd_configure(int on, const HdSettings *s) {
     pthread_mutex_unlock(&mu);
 }
 void hd_profile(const char *code, HdSettings *s) {
-    static const struct { char code[4]; float sun[3], crease, strength; int blobs, indoors; } P[] = {
-        {"", {-.55f, .6f, .6f}, .62f, .35f, 0, 0},              /* any game */
-        {"ADM", {-.6f, .37f, .69f}, .62f, .42f, 1, 1},          /* Animal Crossing: Wild World: the camera always looks north */
+    static const struct { char code[4]; float sun[3], crease, strength; int blobs, indoors; float roll[3], tile[2]; } P[] = {
+        {"", {-.55f, .6f, .6f}, .62f, .35f, 0, 0, {0}, {0}},              /* any game */
+        {"ADM", {-.6f, .37f, .69f}, .62f, .42f, 1, 1, {-25.4f, -40.0f, 31.34f}, {32, 32}},          /* Animal Crossing: Wild World: the camera always looks north */
     };
     u32 k = 0;
     for (u32 i = 1; i < sizeof P / sizeof *P; i++) if (code && !strncmp(code, P[i].code, 3)) k = i;
     memcpy(s->sun, P[k].sun, sizeof s->sun); s->crease = P[k].crease; s->strength = P[k].strength; s->blobs = P[k].blobs; s->indoors = P[k].indoors;
+    memcpy(s->roll, P[k].roll, sizeof s->roll); memcpy(s->tile, P[k].tile, sizeof s->tile);
 }
 void hd_set_dir(const char *dir) { hd_tex_dir(dir); }
 
@@ -76,8 +77,12 @@ void hd_polygon(Nds *s, G3dClipVtx *const *v, int n, int hidden) {
     while (k && memcmp(G->proj[k - 1], g->proj, sizeof g->proj)) k--;
     if (k) k--;
     else { if (G->nproj == GEO_PROJ) return; k = G->nproj++; memcpy(G->proj[k], g->proj, sizeof g->proj); }
+    u32 m = G->nmtx, near = m > 32 ? m - 32 : 0;
+    while (m > near && memcmp(G->mtx[m - 1], g->pos, sizeof g->pos)) m--;
+    if (m > near) m--;
+    else { m = G->nmtx < GEO_MTX ? G->nmtx++ : GEO_MTX - 1; memcpy(G->mtx[m], g->pos, sizeof g->pos); }
     GeoPoly *p = &G->poly[G->npoly++];
-    *p = (GeoPoly){g->attr, g->texparam, g->pltt, g->viewport, (u16)G->nvtx, (u8)n, (u8)k, (u8)hidden};
+    *p = (GeoPoly){g->attr, g->texparam, g->pltt, g->viewport, (u16)G->nvtx, (u16)m, (u8)n, (u8)k, (u8)hidden};
     for (int i = 0; i < n; i++) {
         const G3dClipVtx *c = v[i];
 #define SIX(x) (u8)((x) < 0 ? 0 : (x) > 63 ? 63 : (x))
@@ -88,7 +93,7 @@ void hd_swap(Nds *s) {
     if (!gl_on) return;
     Geo *t = geo_list[0]; geo_list[0] = geo_list[1]; geo_list[1] = t;
     t->swap = s->g3d.lists[s->g3d.cur ^ 1].swap;
-    geo_list[0]->npoly = geo_list[0]->nvtx = geo_list[0]->nproj = 0;
+    geo_list[0]->npoly = geo_list[0]->nvtx = geo_list[0]->nproj = geo_list[0]->nmtx = 0;
 }
 
 void hd_capture3d(Nds *s, const G3dList *L, const u64 *order, u32 nop) {
@@ -107,10 +112,11 @@ void hd_capture3d(Nds *s, const G3dList *L, const u64 *order, u32 nop) {
     if (gl_on) {
         const Geo *G = geo_list[1];
         Geo *o = &n->geo;
-        o->npoly = G->npoly; o->nvtx = G->nvtx; o->nproj = G->nproj; o->swap = L->swap;
+        o->npoly = G->npoly; o->nvtx = G->nvtx; o->nproj = G->nproj; o->nmtx = G->nmtx; o->swap = L->swap;
         memcpy(o->poly, G->poly, G->npoly * sizeof *G->poly);
         memcpy(o->vtx, G->vtx, G->nvtx * sizeof *G->vtx);
         memcpy(o->proj, G->proj, G->nproj * sizeof *G->proj);
+        memcpy(o->mtx, G->mtx, G->nmtx * sizeof *G->mtx);
         for (u32 i = 0; i < o->npoly; i++) o->tex[i] = (g->disp3dcnt & 1) ? hd_tex_find(o->poly[i].tex, o->poly[i].pltt, frame_no) : 0;
         n->has3d = 1;
         hd_tex_trim(oldest);

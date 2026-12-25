@@ -39,13 +39,15 @@ typedef struct {
 #define GEO_POLYS 6144
 #define GEO_VERTS (GEO_POLYS * 4)
 #define GEO_PROJ 32
+#define GEO_MTX 2048
 typedef struct { s32 x, y, z, w, s, t; u8 r, g, b, pad; } GeoVtx;       /* clip space, before anything is cut off */
-typedef struct { u32 attr, tex, pltt, viewport; u16 first; u8 n, proj, hidden; } GeoPoly;
+typedef struct { u32 attr, tex, pltt, viewport; u16 first, mtx; u8 n, proj, hidden; } GeoPoly;
 typedef struct {
-    u32 npoly, nvtx, nproj, swap;
+    u32 npoly, nvtx, nproj, nmtx, swap;
     GeoPoly poly[GEO_POLYS];
     GeoVtx vtx[GEO_VERTS];
     s32 proj[GEO_PROJ][16];
+    s32 mtx[GEO_MTX][16];       /* what placed each polygon: the position matrix at its last vertex; the last entry when there are too many */
     HdTex *tex[GEO_POLYS];
 } Geo;
 
@@ -81,12 +83,15 @@ extern u32 hd_tex_made;
 
 /* hd_mesh.c: the scene as triangles in view space, sorted into runs that are drawn alike */
 #define NO_LIMIT 255
-typedef struct { float p[3], n[3], uv[2]; u8 c[4]; } MeshVtx;
-typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4]; u32 first, count; } MeshRun;
+typedef struct { float p[3], n[3], uv[2]; u8 c[4]; float f[3]; } MeshVtx;      /* f: the place as if the ground were flat */
+typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4], floor; u32 first, count; } MeshRun;
 /* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. lim: the part of the texture used, left, right, top,
  * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
- * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on */
-typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; } Mesh;
+ * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. floor: ground that things lie on: drawn as if a little further off, and
+ * without a shadow of its own */
+typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2]; } Mesh;
+/* roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
+void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */
 void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 
 /* hd_gl.c: everything on the drawing thread */
