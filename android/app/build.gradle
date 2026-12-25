@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' version '8.13.2' }
+
+android {
+    namespace 'dev.twinnative'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'dev.twinremaster'
+        minSdk 30
+        targetSdk 35
+        versionCode((findProperty('buildNumber') ?: '1').toString().toInteger())
+        versionName '0.2.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild { cmake { arguments '-DANDROID_STL=none', '-DCMAKE_BUILD_TYPE=Release' } }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
+    // One key for every build, on GitHub or a PC, so an update installs over the app and keeps its saves. It is not secret:
+    // anyone with this folder can sign with it. Use a key of your own, kept out of the repository, to give the app to others.
+    signingConfigs {
+        sideload { storeFile file('sideload.keystore'); storePassword 'twinnative'; keyAlias 'twinnative'; keyPassword 'twinnative' }
+    }
+    buildTypes {
+        release { signingConfig signingConfigs.sideload; minifyEnabled false }
+    }
+    lint { checkReleaseBuilds false }       // Play Store rules, which don't apply to a sideloaded app, must not stop the build
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

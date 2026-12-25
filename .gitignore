@@ -1,0 +1,13 @@
+build/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+*.apk
+# games, saves and anything made from them stay out of the repository
+*.nds
+*.sav
+*.twp
+*.twinhd
+*.snap
