@@ -97,6 +97,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
 
     private String start() {
         if (!game.textures().isDirectory()) game.textures().mkdirs();
+        Remaster.tidy(game);
         Native.textureDir(game.textures().getPath());
         look.show();
         String e = Native.start(game.rom().getPath(), game.pack().getPath(), game.save().getPath(), game.readSaveType(), game.missed().getPath(), game.log().getPath(), about());
@@ -272,7 +273,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         java.util.List<String> what = new java.util.ArrayList<>();
         java.util.List<Runnable> does = new java.util.ArrayList<>();
         boolean chip = Native.graphicsChip();
-        what.add("Detail: " + (look.size == 4 ? "highest" : chip ? "normal (saves battery)" : "2x (faster)")); does.add(() -> look.size = look.size == 4 ? 2 : 4);
+        what.add("Detail: " + (chip ? look.size == 4 ? "highest" : look.size == 3 ? "high" : "normal (saves battery)" : look.size == 2 ? "2x (faster)" : "4x")); does.add(() -> look.size = look.size == 4 ? 2 : chip ? look.size + 1 : 4);
         what.add("Textures: " + new String[]{"original", "smooth", "painted"}[look.textures]); does.add(() -> look.textures = (look.textures + 1) % 3);
         what.add("Smooth text and sprites: " + onOff(look.smooth2d)); does.add(() -> look.smooth2d = !look.smooth2d);
         if (chip) {

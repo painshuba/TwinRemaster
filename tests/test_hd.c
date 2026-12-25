@@ -183,7 +183,7 @@ static int test_chip(int rounds) {
     }
     for (int i = 0; i < rounds; i++) {
         HdSettings T = S;
-        T.scale = i % 3 ? 2 : 4; T.textures = i / 7 % 3; T.smooth2d = i & 1; T.shading = i >> 1 & 1; T.shadows = i >> 2 & 1; T.round = i >> 3 & 1; T.wide = i >> 4 & 1; T.original = i % 11 == 0;
+        T.scale = 2 + i % 3; T.textures = i / 7 % 3; T.smooth2d = i & 1; T.shading = i >> 1 & 1; T.shadows = i >> 2 & 1; T.round = i >> 3 & 1; T.wide = i >> 4 & 1; T.original = i % 11 == 0;
         hd_configure(1, &T);
         for (int k = 0; k < 4; k++) pal(k, 3 + i % 8, (u16)(rnd() & 0x7FFF));
         frame_plain(i * .03);

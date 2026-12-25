@@ -4,8 +4,7 @@ Plays Nintendo DS games you own with a remastered picture, on two screens: 3D at
 rounder models and wide screen, textures enlarged and filtered, text and sprites smoothed. Made for the AYN Thor; works on other ARM64 devices with Android 11 or later.
 It is built on TwinNative, installs beside it, and keeps its own games and saves.
 
-**Status: early.** Tested on a PC only, where the graphics chip's part ran on a software OpenGL ES. Animal Crossing: Wild World starts there and was played
-from the title into the Town Hall. The app has not been built into an APK or run on a handheld yet.
+**Status: early.** Animal Crossing: Wild World runs at full speed on an AYN Thor Max, and saves. No other commercial game has been tried.
 
 ## Get the APK
 
@@ -19,12 +18,12 @@ from the title into the Town Hall. The app has not been built into an APK or run
    (original, smooth, painted), and a switch each for smoothed text and sprites, sun shadows, contact shading, rounder models and wide screen. They are kept for each game,
    and so is *Swap screens*: a game with its 3D on the bottom screen, such as Animal Crossing, gets wide screen when that is put on the large one.
 3. Long press a game, then *Create remastered file*: one `.twinhd` with the game, the remastered textures made so far, the picture settings and
-   the save. Textures are made when the game first shows them, so play first, and create the file again later to add more.
+   the save. Textures are kept when the game first shows them, so play first, and create the file again later to add more.
 
 A `.twinhd` holds the game itself: keep it to yourself. It opens only in TwinRemaster; a DS or another emulator cannot use it.
 
-**Your own textures:** a `.twinhd` is a `.zip`. Edit `textures/<name>-painted.png` (or `-smooth`), keep its name and its size (or 1, 2, 4 or 8 times the
-original's), put it back, and add the file again. A texture saved as `<name>.png`, without the ending, is used with either setting. Keep `game.nds` first in the zip.
+**Your own textures:** a `.twinhd` is a `.zip`. Take `textures/<name>-painted.png` (or `-smooth`), edit it, and put it back as `textures/<name>.png`, without the ending, at 1, 2, 4 or 8
+times the original's size. Then add the file again. Keep `game.nds` first in the zip.
 
 ## If it is slow
 
@@ -49,7 +48,7 @@ steps in when there is no OpenGL ES 3, without the new effects.
 
 The emulated DS is not changed: it still makes its own picture, which games can read back. Beside that, `gpu3d_render.c` and `gpu2d.c` note what each frame
 is made of. `runtime/hd.c` draws the large picture from the notes on a thread of its own: `hd_mesh.c` rebuilds the scene in front of the camera from the polygons as the game sent them, and rounds it;
-`hd_gl.c` draws it with OpenGL ES; `hd_tex.c` finds, enlarges and keeps the textures. `hd_raster.c` is the processor's version.
+`hd_gl.c` draws it with OpenGL ES, and enlarges and paints each texture in the frame that first shows it, so nothing has to be prepared; `hd_tex.c` finds the textures and keeps them as PNG. `hd_raster.c` is the processor's version.
 
 `make test` on Linux, with clang, lld, llvm, zlib and Pillow, runs TwinNative's tests and `tests/test_hd.c`.
 

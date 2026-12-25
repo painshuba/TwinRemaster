@@ -37,7 +37,7 @@ HdLine *hd_line_info(int e, int l) { return &cur->line[e][l]; }
 void hd_configure(int on, const HdSettings *s) {
     pthread_mutex_lock(&mu);
     want_on = on;
-    if (s) { wanted = *s; if (wanted.scale != 2 && wanted.scale != 1) wanted.scale = 4; if ((unsigned)wanted.textures > HD_TEX_PAINTED) wanted.textures = HD_TEX_PAINTED; }
+    if (s) { wanted = *s; if (wanted.scale < 1 || wanted.scale > 4) wanted.scale = 4; if ((unsigned)wanted.textures > HD_TEX_PAINTED) wanted.textures = HD_TEX_PAINTED; }
     pthread_mutex_unlock(&mu);
 }
 void hd_profile(const char *code, HdSettings *s) {
@@ -366,7 +366,7 @@ static void *draw_thread(void *arg) {
         pthread_mutex_unlock(&mu);
         s64 t0 = clock_ns();
         if (ok) {
-            int shift = S.scale == 4 ? 2 : S.scale == 2 ? 1 : 0;
+            int shift = S.scale >= 3 ? 2 : S.scale == 2 ? 1 : 0;
             if (n->has3d) hd_tex_prepare(n->ptex, n->L.npoly, S.textures);
             if (n->has3d) hd_raster(n, g, shift);
             for (int e = 0; e < 2; e++) {

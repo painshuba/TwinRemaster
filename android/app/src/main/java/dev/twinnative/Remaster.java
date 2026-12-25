@@ -24,7 +24,7 @@ final class Remaster {
 
     boolean on = true, smooth2d = true, shading = true, shadows = true, round = true, wide = true, swap = false;
     private String more = "";       // lines of the player's own, such as sun=-0.6,0.4,0.7 (right, up, towards the player) or shadow=0.4
-    int size = 4, textures = 2;
+    int size = 2, textures = 2;
 
     static Remaster of(Game g) {
         Remaster r = new Remaster();
@@ -35,7 +35,7 @@ final class Remaster {
                 String v = p[1].trim();
                 switch (p[0].trim()) {
                     case "picture": r.on = !v.equals("original"); break;
-                    case "size": r.size = v.equals("2") ? 2 : 4; break;
+                    case "size": r.size = v.equals("4") ? 4 : v.equals("3") ? 3 : 2; break;
                     case "textures": r.textures = v.equals("original") ? 0 : v.equals("smooth") ? 1 : 2; break;
                     case "smooth2d": r.smooth2d = !v.equals("no"); break;
                     case "shading": r.shading = !v.equals("no"); break;
@@ -60,6 +60,15 @@ final class Remaster {
 
     void store(Game g) throws IOException { Files.write(g.look().toPath(), text().getBytes(StandardCharsets.UTF_8)); }
     void show() { Native.picture(text()); }
+
+    /** Version 0.2 named textures in another way: what it made is of no use any more. The player's own, without an ending, stay. */
+    static void tidy(Game g) {
+        File done = new File(g.textures(), "names-2");
+        if (done.isFile()) return;
+        File[] old = g.textures().listFiles((d, n) -> isTexture(n) && n.contains("-"));
+        if (old != null) for (File f : old) f.delete();
+        try { Files.write(done.toPath(), new byte[0]); } catch (IOException ignored) { }
+    }
 
     /** Writes the .twinhd; how many textures are in it. */
     static int pack(Game g, OutputStream to) throws IOException {

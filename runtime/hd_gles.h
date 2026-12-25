@@ -22,7 +22,7 @@ enum { GL_POINTS, GL_LINES, GL_TRIANGLES = 4, GL_ZERO = 0, GL_ONE = 1, GL_NONE =
        GL_TEXTURE_COMPARE_MODE = 0x884C, GL_TEXTURE_COMPARE_FUNC, GL_COMPARE_REF_TO_TEXTURE = 0x884E, GL_DEPTH24_STENCIL8 = 0x88F0, GL_FRAMEBUFFER = 0x8D40, GL_COLOR_ATTACHMENT0 = 0x8CE0, GL_COLOR_ATTACHMENT1, GL_DEPTH_ATTACHMENT = 0x8D00,
        GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_FRAMEBUFFER_COMPLETE = 0x8CD5, GL_RGBA8 = 0x8058, GL_R8 = 0x8229, GL_RGBA16F = 0x881A, GL_RG = 0x8227, GL_R16UI = 0x8234, GL_RG32UI = 0x823C, GL_RGBA32UI = 0x8D70, GL_RED_INTEGER = 0x8D94,
        GL_RG_INTEGER = 0x8228, GL_RGBA_INTEGER = 0x8D99, GL_COLOR_BUFFER_BIT = 0x4000, GL_DEPTH_BUFFER_BIT = 0x100, GL_STENCIL_BUFFER_BIT = 0x400, GL_COLOR = 0x1800, GL_UNPACK_ALIGNMENT = 0xCF5, GL_FUNC_ADD = 0x8006,
-       GL_STENCIL = 0x1802, GL_DEPTH = 0x1801 };
+       GL_MAJOR_VERSION = 0x821B, GL_MINOR_VERSION = 0x821C, GL_TEXTURE_2D_MULTISAMPLE = 0x9100, GL_RENDERBUFFER = 0x8D41, GL_READ_FRAMEBUFFER = 0x8CA8, GL_DRAW_FRAMEBUFFER = 0x8CA9, GL_STENCIL = 0x1802, GL_DEPTH = 0x1801 };
 void glActiveTexture(GLenum); void glAttachShader(GLuint, GLuint); void glBindBuffer(GLenum, GLuint); void glBindFramebuffer(GLenum, GLuint); void glBindTexture(GLenum, GLuint); void glBindVertexArray(GLuint);
 void glBlendFunc(GLenum, GLenum); void glBufferData(GLenum, ptrdiff_t, const void *, GLenum); GLenum glCheckFramebufferStatus(GLenum); void glClear(GLbitfield); void glClearColor(GLfloat, GLfloat, GLfloat, GLfloat);
 void glClearBufferfv(GLenum, GLint, const GLfloat *); void glClearBufferiv(GLenum, GLint, const GLint *); void glClearBufferfi(GLenum, GLint, GLfloat, GLint); void glClearDepthf(GLfloat); void glColorMask(GLboolean, GLboolean, GLboolean, GLboolean); void glCompileShader(GLuint); GLuint glCreateProgram(void);
@@ -35,5 +35,7 @@ void glShaderSource(GLuint, GLsizei, const GLchar *const *, const GLint *); void
 void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *); void glTexParameteri(GLenum, GLenum, GLint); void glTexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
 void glUniform1f(GLint, GLfloat); void glUniform1i(GLint, GLint); void glUniform2f(GLint, GLfloat, GLfloat); void glUniform3f(GLint, GLfloat, GLfloat, GLfloat); void glUniform3fv(GLint, GLsizei, const GLfloat *); void glUniform1fv(GLint, GLsizei, const GLfloat *);
 void glUniform4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat); void glUniformMatrix4fv(GLint, GLsizei, GLboolean, const GLfloat *); void glUseProgram(GLuint); void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
+void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum); void glRenderbufferStorageMultisample(GLenum, GLsizei, GLenum, GLsizei, GLsizei); void glGenRenderbuffers(GLsizei, GLuint *);
+void glBindRenderbuffer(GLenum, GLuint); void glFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint); void glDeleteRenderbuffers(GLsizei, const GLuint *); void glGetIntegerv(GLenum, GLint *);
 void glViewport(GLint, GLint, GLsizei, GLsizei); void glFlush(void); void glFinish(void);
 #endif

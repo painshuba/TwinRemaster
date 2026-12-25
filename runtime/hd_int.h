@@ -9,8 +9,9 @@
  * the drawing thread makes and uses the rest. */
 #define HD_LEVELS 5
 typedef struct HdTex {
-    u64 key;                    /* what it looks like and how it repeats: the same in every run, so it names the PNG */
-    u32 w, h, wrap;             /* wrap: TEXIMAGE_PARAM bits 16-19 */
+    u64 key;                    /* what it looks like: the same in every run, so it names the PNG */
+    u32 w, h, wrap;             /* wrap: bit 0 its left edge continues its right one, bit 1 its top its bottom */
+    int holes;                  /* some of it is clear */
     int white;                  /* every colour in it is white: only its alpha matters */
     int cutout;                 /* texels are there or not, nothing between */
     u32 *raw;
@@ -19,7 +20,7 @@ typedef struct HdTex {
     struct HdTex *next;
     int built, saved;           /* built: 1 + the filter it was made with */
     u32 gl;                     /* its name there, 0 when not made; gl_built: 1 + the filter it was made with */
-    int gl_built;
+    int gl_built, gl_bytes, gl_wrap;
     int kshift;                 /* level 0 is 1 << kshift times the original's size */
     u32 *lv[HD_LEVELS];         /* each half the one before, down to half the original's size; 0 beyond */
 } HdTex;
@@ -71,13 +72,20 @@ void hd_raster(HdSnap *snap, HdGfx *g, int shift);
 HdTex *hd_tex_find(u32 tex, u32 pltt, u32 frame);       /* machine's thread, for a polygon of `frame` */
 void hd_tex_trim(u32 oldest);                           /* machine's thread: forgets textures not used since long; none used in `oldest` or later */
 void hd_tex_prepare(HdTex *const *list, u32 count, int filter);          /* drawing thread: makes what the frame uses, a limited amount per frame */
+void hd_tex_custom(HdTex *const *list, u32 count, int filter);           /* the same when the graphics chip makes them: only the player's own are loaded, and all are kept as PNG */
+void hd_tex_bleed(u32 *px, u32 w, u32 h);
+int hd_tex_grow(const HdTex *t, int filter);                             /* 0..2: how many times it is doubled */
 void hd_tex_dir(const char *dir);
 void hd_tex_shutdown(void);
 extern u32 hd_tex_made;
 
 /* hd_mesh.c: the scene as triangles in view space, sorted into runs that are drawn alike */
+#define NO_LIMIT 255
 typedef struct { float p[3], n[3], uv[2]; u8 c[4]; } MeshVtx;
-typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat; u32 first, count; } MeshRun;      /* flat: drawn without a view: no light on it */
+typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4]; u32 first, count; } MeshRun;
+/* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. lim: the part of the texture used, left, right, top,
+ * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
+ * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on */
 typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; } Mesh;
 void mesh_build(const Geo *g, u32 disp3dcnt, const HdSettings *set, Mesh *m);
 

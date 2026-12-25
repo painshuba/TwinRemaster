@@ -12,9 +12,10 @@ int main(int argc, char **argv) {
         HdTex *t = calloc(1, sizeof *t);
         u64 v[6];
         if (fread(v, sizeof v, 1, f) != 1) return 1;
-        t->key = v[0]; t->w = (u32)v[1]; t->h = (u32)v[2]; t->wrap = (u32)v[3]; t->cutout = (int)v[4]; t->white = (int)v[5];
+        t->key = v[0]; t->w = (u32)v[1]; t->h = (u32)v[2];  t->cutout = (int)v[4]; t->white = (int)v[5];
         t->raw = malloc(t->w * t->h * 4);
         if (fread(t->raw, 4, t->w * t->h, f) != t->w * t->h) return 1;
+        { extern u32 hd_tex_continues(const u32 *, u32, u32); t->wrap = hd_tex_continues(t->raw, t->w, t->h); for (u32 i = 0; i < t->w * t->h && !t->holes; i++) t->holes = !(t->raw[i] >> 24); }
         for (u32 i = 0; i < n->geo.npoly; i++) if (n->geo.tex[i] == was) n->geo.tex[i] = t;
     }
     HdSettings S = {2, HD_TEX_PAINTED, 1, 1, 1, 1, 1, 0};
@@ -24,6 +25,8 @@ int main(int argc, char **argv) {
         const char *k = argv[i];
         if (!strcmp(k, "ss")) S.scale = atoi(v) * 2; if (!strcmp(k, "tex")) S.textures = atoi(v); if (!strcmp(k, "smooth")) S.smooth2d = atoi(v); if (!strcmp(k, "ao")) S.shading = atoi(v);
         if (!strcmp(k, "sun")) S.shadows = atoi(v); if (!strcmp(k, "round")) S.round = atoi(v); if (!strcmp(k, "wide")) S.wide = atoi(v); if (!strcmp(k, "orig")) S.original = atoi(v);
+        { extern float gl_noise; if (!strcmp(k, "noise")) gl_noise = (float)atof(v); }
+        if (!strcmp(k, "nudge")) { double d = atof(v); for (u32 j = 0; j < n->geo.nvtx; j++) { GeoVtx *q = &n->geo.vtx[j]; q->x += (s32)(d * q->w); q->y += (s32)(d * .7 * q->w); } }
         if (!strcmp(k, "crease")) S.crease = (float)atof(v); if (!strcmp(k, "strength")) S.strength = (float)atof(v);
         if (!strcmp(k, "dir")) sscanf(v, "%f,%f,%f", &S.sun[0], &S.sun[1], &S.sun[2]);
     }

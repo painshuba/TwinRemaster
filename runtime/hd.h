@@ -28,7 +28,7 @@ typedef struct {
 
 enum { HD_TEX_ORIGINAL, HD_TEX_SMOOTH, HD_TEX_PAINTED };
 typedef struct {
-    int scale;                  /* 2 or 4; with the graphics chip, 4 draws twice the screen's own resolution and 2 just that */
+    int scale;                  /* 2 or 4 times the DS's size; with the graphics chip 2, 3 or 4: the screen's own resolution, 1.5 or 2 times that */
     int textures;               /* HD_TEX_* */
     int smooth2d;               /* round off the steps in sprites, backgrounds and text */
     /* the graphics chip only: */

@@ -1,8 +1,8 @@
 /* The remastered picture's textures: found by what they look like, enlarged and filtered, kept as PNG files.
  *
- * A PNG in the texture folder is used instead of filtering again, so a texture can be repainted by editing its file:
- *   <key>-smooth.png, <key>-painted.png     what this file made; <key>.png, if there, is used before either
- * at 1, 2, 4 or 8 times the original's size. */
+ *   <key>.png                               the player's own, at 1, 2, 4 or 8 times the original's size: used before anything else
+ *   <key>-smooth.png, <key>-painted.png     what the filters make: a start for one's own, and for the processor's picture a saving */
+#include <dirent.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -12,7 +12,7 @@
 extern u8 *vram_texslot[4], *vram_texpal[8];
 
 #define BUCKETS 4096u
-#define KEEP_BYTES (320u << 20)         /* textures in memory: more than this and the longest unused go */
+#define KEEP_BYTES (768u << 20)         /* textures in memory: more than this and the longest unused go */
 #define DISK_FILES 8000                 /* new files a folder may grow to: a game that animates its palettes makes ever new ones */
 
 static HdTex *bucket[BUCKETS];
@@ -39,11 +39,12 @@ static u64 hash_pal(u64 h, u32 a, u32 n) {
     return h;
 }
 
-static u64 content_key(u32 tex, u32 pltt) {
+/* from the memory it lies in: quick, but the same texture can have several, as colours it does not use count too */
+static u64 quick_key(u32 tex, u32 pltt) {
     static const u8 bits[8] = {0, 8, 2, 4, 8, 2, 8, 16};
     static const u16 colours[8] = {0, 32, 4, 16, 256, 0, 8, 0};
     u32 fmt = (tex >> 26) & 7, w = 8u << ((tex >> 20) & 7), h = 8u << ((tex >> 23) & 7), base = (tex & 0xFFFF) * 8, pb = pltt * (fmt == 2 ? 8 : 16);
-    u64 k = mix(0x5457494E48440001ull, fmt | w << 4 | h << 16 | (tex & 0xF0000) << 11 | ((tex >> 29) & 1) << 31);
+    u64 k = mix(0x5457494E48440001ull, fmt | w << 4 | h << 16 | ((tex >> 29) & 1) << 31);
     k = hash_vram(k, base, w * h * bits[fmt] / 8);
     if (fmt == 5) {                     /* each 4x4 block names its own colours */
         u32 at = 0x20000 + ((base >> 17 & 2) ? 0x10000 : 0) + ((base & 0x1FFFF) >> 1), n = w * h / 16, top = 0;
@@ -55,7 +56,38 @@ static u64 content_key(u32 tex, u32 pltt) {
     return k ? k : 1;
 }
 
-u64 hd_tex_key(u32 tex, u32 pltt) { return content_key(tex & 0x3FFFFFFF, pltt); }
+/* from its pixels: the name of its PNG */
+static u64 content_key(u32 *px, u32 w, u32 h, int cutout) {
+    for (u32 i = 0; i < w * h; i++) if (!(px[i] >> 24)) px[i] = 0;
+    u64 k = hash_part(mix(0x5457494E48440002ull, w | h << 12 | (u32)cutout << 24), (const u8 *)px, w * h * 4);
+    return k ? k : 1;
+}
+static u32 *decode(u32 tex, u32 pltt, u64 *key) {
+    u32 w = 8u << ((tex >> 20) & 7), h = 8u << ((tex >> 23) & 7), fmt = (tex >> 26) & 7, *px = malloc((size_t)w * h * 4);
+    if (px) { gpu3d_decode_texture(tex, pltt, px); *key = content_key(px, w, h, fmt != 1 && fmt != 6); }
+    return px;
+}
+u64 hd_tex_key(u32 tex, u32 pltt) { u64 k = 0; free(decode(tex & 0x3FFFFFFF, pltt, &k)); return k; }
+
+/* Whether opposite edges go on into each other: they differ no more than neighbouring rows or columns inside do. */
+static int far_apart(u32 a, u32 b) { int d = 0; for (int s = 0; s < 32; s += 8) d += abs((int)(a >> s & 255) - (int)(b >> s & 255)); return d; }
+u32 hd_tex_continues(const u32 *px, u32 w, u32 h) {
+    u32 r = 0;
+    for (int v = 0; v < 2; v++) {
+        u32 along = v ? w : h, across = v ? h : w, st = v ? w : 1, sl = v ? 1 : w;
+        u64 edge = 0, in = 0;
+        u32 holes = 0;                  /* solid at one edge, clear at the other */
+        for (u32 i = 0; i < along; i++) {
+            const u32 *p = px + (size_t)i * sl;
+            edge += (u64)far_apart(p[0], p[(size_t)(across - 1) * st]);
+            holes += (p[0] >> 31) != (p[(size_t)(across - 1) * st] >> 31);
+            for (u32 k = 0; k + 1 < across; k++) in += (u64)far_apart(p[(size_t)k * st], p[(size_t)(k + 1) * st]);
+        }
+        if (holes * 16 <= along && edge * (across - 1) <= in * 2 + (u64)along * (across - 1) * 6) r |= 1u << v;
+    }
+    return r;
+}
+static struct { u64 quick; HdTex *t; } known[8192];
 
 /* the same parameters again in one frame are the same texture: video memory does not change while a frame is drawn */
 static struct { u32 frame, tex, pltt; HdTex *t; } seen[1024];
@@ -63,22 +95,31 @@ static struct { u32 frame, tex, pltt; HdTex *t; } seen[1024];
 HdTex *hd_tex_find(u32 tex, u32 pltt, u32 frame) {
     u32 fmt = (tex >> 26) & 7;
     if (!fmt) return 0;
-    tex &= 0x3FFFFFFF;
+    tex &= 0x3FF0FFFF;
     u32 m = (u32)(mix(mix(0, tex), pltt) >> 32) & 1023;
     if (seen[m].t && seen[m].frame == frame && seen[m].tex == tex && seen[m].pltt == pltt) return seen[m].t;
-    u64 key = content_key(tex, pltt);
-    HdTex *t = bucket[key % BUCKETS];
-    while (t && t->key != key) t = t->next;
+    tex &= ~0xF0000u;                   /* how it repeats is the polygon's matter */
+    u64 quick = quick_key(tex, pltt), key;
+    HdTex *t = 0;
+    if (known[quick & 8191].quick == quick) t = known[quick & 8191].t;
     if (!t) {
-        if (!(t = calloc(1, sizeof *t))) return 0;
-        t->key = key; t->w = 8u << ((tex >> 20) & 7); t->h = 8u << ((tex >> 23) & 7); t->wrap = (tex >> 16) & 15;
-        t->cutout = fmt != 1 && fmt != 6;
-        if (!(t->raw = malloc((size_t)t->w * t->h * 4))) { free(t); return 0; }
-        gpu3d_decode_texture(tex, pltt, t->raw);
-        t->white = 1;
-        for (u32 i = 0; i < t->w * t->h && t->white; i++) if (t->raw[i] >> 28 && (t->raw[i] & 0xF0F0F0) != 0xF0F0F0) t->white = 0;
-        t->next = bucket[key % BUCKETS]; bucket[key % BUCKETS] = t;
-        pthread_mutex_lock(&mu); t->bytes = t->w * t->h * 4; total_bytes += t->bytes; pthread_mutex_unlock(&mu);
+        u32 *px = decode(tex, pltt, &key);
+        if (!px) return 0;
+        t = bucket[key % BUCKETS];
+        while (t && t->key != key) t = t->next;
+        if (t) free(px);
+        else {
+            if (!(t = calloc(1, sizeof *t))) { free(px); return 0; }
+            t->key = key; t->w = 8u << ((tex >> 20) & 7); t->h = 8u << ((tex >> 23) & 7); t->raw = px;
+            t->cutout = fmt != 1 && fmt != 6;
+            t->wrap = hd_tex_continues(px, t->w, t->h);
+            t->white = 1;
+            for (u32 i = 0; i < t->w * t->h && !t->holes; i++) t->holes = !(px[i] >> 24);
+            for (u32 i = 0; i < t->w * t->h && t->white; i++) if (px[i] >> 28 && (px[i] & 0xF0F0F0) != 0xF0F0F0) t->white = 0;
+            t->next = bucket[key % BUCKETS]; bucket[key % BUCKETS] = t;
+            pthread_mutex_lock(&mu); t->bytes = t->w * t->h * 4; total_bytes += t->bytes; pthread_mutex_unlock(&mu);
+        }
+        known[quick & 8191].quick = quick; known[quick & 8191].t = t;
     }
     t->last = frame;
     seen[m].frame = frame; seen[m].tex = tex; seen[m].pltt = pltt; seen[m].t = t;
@@ -111,7 +152,7 @@ void hd_tex_trim(u32 oldest) {
             }
         if (have <= KEEP_BYTES * 3ull / 4 || !age) break;
     }
-    memset(seen, 0, sizeof seen);
+    memset(seen, 0, sizeof seen); memset(known, 0, sizeof known);
 }
 
 /* ---- enlarging ---- */
@@ -123,7 +164,7 @@ static u32 at_edge(s32 v, u32 n, int rep, int flip) {
 static inline int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
 /* Clear texels get the colour of the solid ones around them, so that no dark rim shows where the two are mixed. */
-static void bleed(u32 *px, u32 w, u32 h) {
+void hd_tex_bleed(u32 *px, u32 w, u32 h) {
     u32 *src = malloc((size_t)w * h * 4);
     if (!src) return;
     for (int pass = 0; pass < 3; pass++) {
@@ -185,13 +226,13 @@ static u32 *bicubic(const u32 *src, u32 w, u32 h, u32 wrap, int k, double soft) 
         for (u32 x = 0; x < W; x++) {
             u32 p[4];
             s32 b = (s32)(x >> k) - ((x & (f - 1)) < f / 2 ? 1 : 0);
-            for (s32 i = 0; i < 4; i++) p[i] = src[y * w + at_edge(b + i - 1, w, wrap & 1, wrap >> 2 & 1)];
+            for (s32 i = 0; i < 4; i++) p[i] = src[y * w + at_edge(b + i - 1, w, wrap & 1, 0)];
             mid[y * W + x] = tap4(p, co[x & (f - 1)], ca[x & (f - 1)]);
         }
     for (u32 y = 0; y < H; y++) {
         s32 b = (s32)(y >> k) - ((y & (f - 1)) < f / 2 ? 1 : 0);
         const u32 *r[4];
-        for (s32 i = 0; i < 4; i++) r[i] = mid + (size_t)at_edge(b + i - 1, h, wrap >> 1 & 1, wrap >> 3 & 1) * W;
+        for (s32 i = 0; i < 4; i++) r[i] = mid + (size_t)at_edge(b + i - 1, h, wrap >> 1 & 1, 0) * W;
         for (u32 x = 0; x < W; x++) { u32 p[4] = {r[0][x], r[1][x], r[2][x], r[3][x]}; out[y * W + x] = tap4(p, co[y & (f - 1)], ca[y & (f - 1)]); }
     }
     free(mid);
@@ -208,11 +249,11 @@ static void kuwahara(u32 *px, u32 w, u32 h, u32 wrap) {
     if (!sum) return;
     memset(sum, 0, W * sizeof *sum);
     for (u32 y = 1; y < H; y++) {
-        const u32 *r = px + (size_t)at_edge((s32)y - 1 - KR, h, wrap >> 1 & 1, wrap >> 3 & 1) * w;
+        const u32 *r = px + (size_t)at_edge((s32)y - 1 - KR, h, wrap >> 1 & 1, 0) * w;
         u32 a[4] = {0, 0, 0, 0};
         memset(sum[y * W], 0, sizeof *sum);
         for (u32 x = 1; x < W; x++) {
-            u32 c = r[at_edge((s32)x - 1 - KR, w, wrap & 1, wrap >> 2 & 1)], cr = c & 255, cg = c >> 8 & 255, cb = c >> 16 & 255;
+            u32 c = r[at_edge((s32)x - 1 - KR, w, wrap & 1, 0)], cr = c & 255, cg = c >> 8 & 255, cb = c >> 16 & 255;
             a[0] += cr; a[1] += cg; a[2] += cb; a[3] += cr * cr + cg * cg + cb * cb;
             for (int i = 0; i < 4; i++) sum[y * W + x][i] = sum[(y - 1) * W + x][i] + a[i];
         }
@@ -246,12 +287,13 @@ static u32 *halve(const u32 *s, u32 w, u32 h) {
 }
 
 /* ---- the PNG folder: written by a thread of its own ---- */
-typedef struct Save { struct Save *next; char path[600]; u32 *px, w, h; } Save_;
+typedef struct Save { struct Save *next; char path[600]; u32 *px, w, h; HdTex like; int filter; } Save_;     /* like.raw: still to be made, from this copy */
 static Save_ *save_q;
 static int save_n, save_run, save_files;
 static pthread_t save_th;
 static pthread_cond_t save_cv = PTHREAD_COND_INITIALIZER;
 
+static void make_picture(HdTex *t, int filter, u32 **px);
 static void *saver(void *arg) {
     (void)arg;
     if (nice(10) < 0) {}
@@ -262,7 +304,8 @@ static void *saver(void *arg) {
         if (!j) break;
         save_q = j->next;
         pthread_mutex_unlock(&mu);
-        int bad = png_write(j->path, j->px, j->w, j->h);
+        if (j->like.raw) { make_picture(&j->like, j->filter, &j->px); j->w = j->like.w << j->like.kshift; j->h = j->like.h << j->like.kshift; free(j->like.raw); }
+        int bad = !j->px || png_write(j->path, j->px, j->w, j->h);
         free(j->px); free(j);
         pthread_mutex_lock(&mu);
         save_n--;
@@ -280,16 +323,20 @@ static void save(HdTex *t, int filter) {
     t->saved = 1;
     if (!tex_dir[0]) return;
     tex_path(t, filter_name[filter], path, sizeof path);
+    if (!t->lv[0] && !access(path, F_OK)) return;       /* from an earlier run */
     pthread_mutex_lock(&mu);
     if (save_files >= DISK_FILES) { pthread_mutex_unlock(&mu); return; }
-    if (save_n >= 32) { t->saved = 0; pthread_mutex_unlock(&mu); return; }      /* later */
+    if (save_n >= (t->lv[0] ? 32 : 256)) { t->saved = 0; pthread_mutex_unlock(&mu); return; }      /* later */
     pthread_mutex_unlock(&mu);
     u32 w = t->w << t->kshift, h = t->h << t->kshift;
     Save_ *j = malloc(sizeof *j);
+    if (!t->lv[0]) { w = t->w; h = t->h; }
     u32 *px = malloc((size_t)w * h * 4);
     if (!j || !px) { free(j); free(px); return; }
-    memcpy(px, t->lv[0], (size_t)w * h * 4);
-    memcpy(j->path, path, sizeof path); j->px = px; j->w = w; j->h = h;
+    memcpy(px, t->lv[0] ? t->lv[0] : t->raw, (size_t)w * h * 4);
+    memset(&j->like, 0, sizeof j->like);
+    memcpy(j->path, path, sizeof path); j->px = t->lv[0] ? px : 0; j->w = w; j->h = h; j->filter = filter;
+    if (!t->lv[0]) { j->like = *t; j->like.raw = px; }
     pthread_mutex_lock(&mu);
     if (!save_run) { save_run = 1; if (pthread_create(&save_th, 0, saver, 0)) save_run = 0; }
     if (save_run) { j->next = save_q; save_q = j; save_n++; save_files++; pthread_cond_signal(&save_cv); j = 0; }
@@ -310,8 +357,25 @@ static u32 *load(const HdTex *t, const char *suffix, int *k) {
     return 0;
 }
 
+int hd_tex_grow(const HdTex *t, int filter) { return filter == HD_TEX_ORIGINAL ? 0 : t->w * t->h <= 256 * 256 ? 2 : t->w * t->h <= 512 * 512 ? 1 : 0; }
+
 /* Several textures at once, a thread each. */
 typedef struct { HdTex *t; int filter, made; } Make;
+static void make_picture(HdTex *t, int filter, u32 **out) {
+    u32 *src = malloc((size_t)t->w * t->h * 4), *px;
+    int k = hd_tex_grow(t, filter);
+    *out = 0;
+    if (!src) return;
+    memcpy(src, t->raw, (size_t)t->w * t->h * 4);
+    hd_tex_bleed(src, t->w, t->h);
+    if (k) {
+        px = bicubic(src, t->w, t->h, t->wrap, k, filter == HD_TEX_PAINTED ? .7 : .2);
+        free(src);
+        if (!px) return;
+        if (filter == HD_TEX_PAINTED) kuwahara(px, t->w << k, t->h << k, t->wrap);
+    } else px = src;
+    t->kshift = k; *out = px;
+}
 static void make(void *arg, int i) {
     Make *m = (Make *)arg + i;
     HdTex *t = m->t;
@@ -320,17 +384,9 @@ static void make(void *arg, int i) {
     if (!px && m->filter != HD_TEX_ORIGINAL) px = load(t, filter_name[m->filter], &k);
     m->made = 0;
     if (!px) {
-        u32 *src = malloc((size_t)t->w * t->h * 4);
-        if (!src) return;
-        memcpy(src, t->raw, (size_t)t->w * t->h * 4);
-        bleed(src, t->w, t->h);
-        k = m->filter == HD_TEX_ORIGINAL ? 0 : t->w * t->h <= 256 * 256 ? 2 : t->w * t->h <= 512 * 512 ? 1 : 0;
-        if (k) {
-            px = bicubic(src, t->w, t->h, t->wrap, k, m->filter == HD_TEX_PAINTED ? .7 : .2);
-            free(src);
-            if (!px) return;
-            if (m->filter == HD_TEX_PAINTED) kuwahara(px, t->w << k, t->h << k, t->wrap);
-        } else px = src;
+        make_picture(t, m->filter, &px);
+        if (!px) return;
+        k = t->kshift;
         m->made = m->filter != HD_TEX_ORIGINAL;
     }
     t->kshift = k; t->lv[0] = px;
@@ -370,7 +426,42 @@ void hd_tex_prepare(HdTex *const *list, u32 count, int filter) {
     }
 }
 
-void hd_tex_dir(const char *dir) { snprintf(tex_dir, sizeof tex_dir, "%s", dir ? dir : ""); }
+/* with the graphics chip: see hd_gl.c for how it makes the others */
+static u64 own[1024];                   /* the keys with a <key>.png, sorted out once when the folder is set */
+static int nown;
+void hd_tex_custom(HdTex *const *list, u32 count, int filter) {
+    for (u32 i = 0; i < count; i++) {
+        HdTex *t = list[i];
+        if (!t || t->built == filter + 1) continue;
+        if (t->built > 0) drop_levels(t);
+        t->built = filter + 1; t->saved = filter == HD_TEX_ORIGINAL;
+        if (!t->gl_bytes) {             /* what it takes on the graphics chip counts as well */
+            t->gl_bytes = 1;
+            pthread_mutex_lock(&mu); u32 b = ((t->w * t->h * 4) << 2 * hd_tex_grow(t, filter)) / 3 * 4; t->bytes += b; total_bytes += b; pthread_mutex_unlock(&mu);
+        }
+        hd_tex_made++;
+        for (int k = 0; k < nown && filter != HD_TEX_ORIGINAL; k++) if (own[k] == t->key) {
+            int up = 0;
+            if ((t->lv[0] = load(t, "", &up))) {
+                t->kshift = up; t->saved = 1;
+                pthread_mutex_lock(&mu); u32 b = (t->w << up) * (t->h << up) * 4; t->bytes += b; total_bytes += b; pthread_mutex_unlock(&mu);
+            }
+            break;
+        }
+        if (!t->saved) save(t, filter);
+    }
+}
+
+void hd_tex_dir(const char *dir) {
+    DIR *d = dir && *dir ? opendir(dir) : 0;
+    nown = 0;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char *end;
+        u64 k = strtoull(e->d_name, &end, 16);
+        if (end == e->d_name + 16 && !strcmp(end, ".png") && nown < 1024) own[nown++] = k;
+    }
+    if (d) closedir(d);
+    snprintf(tex_dir, sizeof tex_dir, "%s", dir ? dir : ""); }
 void hd_tex_shutdown(void) {
     pthread_mutex_lock(&mu);
     int was = save_run;

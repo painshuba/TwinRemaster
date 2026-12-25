@@ -46,11 +46,13 @@ static u32 root_[MAX_TRI * 3];
 static V3 corner_n[MAX_TRI * 3];
 static u32 first_tri[GEO_POLYS + 1];
 static MeshVtx out[MAX_OUT];
-static MeshRun runs[GEO_POLYS];
+static MeshRun runs[GEO_POLYS + 1];
 static u32 nout;
 
 static u32 find_root(u32 i) { while (root_[i] != i) i = root_[i] = root_[root_[i]]; return i; }
 static u32 h32(u32 a, u32 b, u32 c, u32 d) { u32 h = a * 0x9E3779B1u; h = (h ^ h >> 15 ^ b) * 0x85EBCA77u; h = (h ^ h >> 13 ^ c) * 0xC2B2AE3Du; h = (h ^ h >> 16 ^ d) * 0x27D4EB2Fu; return h ^ h >> 15; }
+
+static u8 ground[GEO_POLYS];            /* polygons with a joint: 1 */
 
 static void emit(const Geo *g, V3 p, V3 n, const u32 v[3], const float b[3], float iw, float ih) {
     if (nout >= MAX_OUT) return;
@@ -108,6 +110,115 @@ static void patch(const Geo *g, const Tri *T, u32 ti, int level, float iw, float
         int a[6] = {at[i][j], at[i + 1][j], at[i][j + 1], 0, 0, 0}, n = 3;
         if (i + j + 1 < level) { a[3] = at[i + 1][j]; a[4] = at[i + 1][j + 1]; a[5] = at[i][j + 1]; n = 6; }
         for (int m = 0; m < n; m++) emit(g, q[a[m]], qn[a[m]], T->v, qb[a[m]], iw, ih);
+    }
+}
+
+/* ---- joints of the ground ----
+ * The game's ground is made of tiles whose pictures do not quite go on into each other. The DS's coarse pixels hide it; drawn sharply it is a
+ * line. Along such an edge each tile's picture is drawn a little way onto the other, fading out from a half: together a soft change. */
+typedef struct { u32 a, b; u8 side; } Joint;            /* triangle a's picture onto triangle b, over b's edge `side` */
+static Joint joint[MAX_TRI];
+static u32 njoint;
+
+static void uv_of(const Geo *g, const Tri *T, V3 p, float *s, float *t) {       /* a triangle's texture coordinates, in texels, at any point of its plane */
+    V3 o = pos[T->v[0]], e = sub3(pos[T->v[1]], o), f = sub3(pos[T->v[2]], o), d = sub3(p, o);
+    float ee = dot3(e, e), ef = dot3(e, f), ff = dot3(f, f), de = dot3(d, e), df = dot3(d, f), k = ee * ff - ef * ef;
+    k = fabsf(k) > 1e-12f ? 1 / k : 0;
+    float u = (ff * de - ef * df) * k, v = (ee * df - ef * de) * k;
+    const GeoVtx *a = &g->vtx[T->v[0]], *b = &g->vtx[T->v[1]], *c = &g->vtx[T->v[2]];
+    *s = ((float)a->s + u * (float)(b->s - a->s) + v * (float)(c->s - a->s)) / 16;
+    *t = ((float)a->t + u * (float)(b->t - a->t) + v * (float)(c->t - a->t)) / 16;
+}
+static float off_by(float a, float b, float n) { float d = fabsf(a - b); d -= n * floorf(d / n); return d < n - d ? d : n - d; }
+
+/* Rows of the ground are placed by matrices of their own, so their edges meet only nearly: edges with one face each are paired up when both
+ * ends are within a hundredth of their length of each other. */
+static float edge_x[MAX_TRI * 3];
+static int by_x(const void *a, const void *b) { float x = edge_x[*(const u32 *)a], y = edge_x[*(const u32 *)b]; return (x > y) - (x < y); }
+static float gap(V3 a, V3 b) { V3 d = sub3(a, b); return dot3(d, d); }
+static void pair_up(const Geo *g, u32 ne) {
+    static u32 list[4096];
+    u32 n = 0;
+    for (u32 e = 0; e < ne && n < 4096; e++) {
+        const Edge *E = &edge[e];
+        if (E->n != 1 || E->bad) continue;
+        const Tri *T = &tri[E->tri[0]];
+        const GeoPoly *p = &g->poly[T->poly];
+        if (p->hidden || (p->attr >> 4 & 3) || (p->attr >> 16 & 31) != 31 || !g->tex[T->poly] || !g->tex[T->poly]->cutout) continue;
+        edge_x[e] = pos[E->a].x + pos[E->b].x;
+        list[n++] = e;
+    }
+    qsort(list, n, sizeof *list, by_x);
+    for (u32 i = 0; i < n; i++) {
+        Edge *E = &edge[list[i]];
+        if (E->n != 1) continue;
+        float len = gap(pos[E->a], pos[E->b]), near2 = len * 1e-4f, reach = sqrtf(near2) * 2;
+        for (u32 k = i + 1; k < n && edge_x[list[k]] - edge_x[list[i]] <= reach; k++) {
+            Edge *F = &edge[list[k]];
+            if (F->n != 1 || dot3(tri[E->tri[0]].n, tri[F->tri[0]].n) < .94f) continue;
+            if ((gap(pos[E->a], pos[F->a]) < near2 && gap(pos[E->b], pos[F->b]) < near2) || (gap(pos[E->a], pos[F->b]) < near2 && gap(pos[E->b], pos[F->a]) < near2)) {
+                E->tri[1] = F->tri[0]; E->side[1] = F->side[0]; E->n = 2; F->n = 3;
+                break;
+            }
+        }
+    }
+}
+
+static void find_joints(const Geo *g, u32 ne) {
+    njoint = 0;
+    memset(ground, 0, g->npoly);
+    pair_up(g, ne);
+    for (u32 e = 0; e < ne; e++) {
+        const Edge *E = &edge[e];
+        if (E->n != 2 || E->bad) continue;
+        const Tri *T[2] = {&tri[E->tri[0]], &tri[E->tri[1]]};
+        const GeoPoly *p[2] = {&g->poly[T[0]->poly], &g->poly[T[1]->poly]};
+        if (T[0]->poly == T[1]->poly || p[0]->hidden || p[1]->hidden || T[0]->soft || T[1]->soft || dot3(T[0]->n, T[1]->n) < .94f) continue;
+        if (((p[0]->attr | p[1]->attr) >> 4 & 3) || (p[0]->attr >> 16 & 31) != 31 || (p[1]->attr >> 16 & 31) != 31 || p[0]->proj != p[1]->proj) continue;
+        const HdTex *x = g->tex[T[0]->poly], *y = g->tex[T[1]->poly];
+        if (!x || !y || !x->cutout || !y->cutout) continue;
+        if (x == y) {                   /* the same picture going on is no joint */
+            float worst = 0;
+            u32 f = p[0]->tex >> 18;
+            for (int k = 0; k < 2; k++) {
+                V3 at = pos[T[0]->v[(E->side[0] + k) % 3]];
+                float s0, t0, s1, t1;
+                uv_of(g, T[0], at, &s0, &t0); uv_of(g, T[1], at, &s1, &t1);
+                float a = off_by(s0, s1, (float)(x->w << (f & 1))), b = off_by(t0, t1, (float)(x->h << (f >> 1 & 1)));
+                if (a > worst) worst = a;
+                if (b > worst) worst = b;
+            }
+            if (worst < .75f) continue;
+        }
+        for (u8 k = 0; k < 2 && njoint + 2 < MAX_TRI; k++) { joint[njoint++] = (Joint){E->tri[k], E->tri[1 - k], E->side[1 - k]}; ground[T[k]->poly] = 1; }
+    }
+}
+static int by_texture(const void *a, const void *b) { u32 x = tri[((const Joint *)a)->a].poly, y = tri[((const Joint *)b)->a].poly; return (x > y) - (x < y); }
+
+static void draw_joint(const Geo *g, const Joint *J) {
+    const Tri *A = &tri[J->a], *B = &tri[J->b];
+    const HdTex *x = g->tex[A->poly];
+    u32 i0 = B->v[J->side], i1 = B->v[(J->side + 1) % 3], i2 = B->v[(J->side + 2) % 3];
+    V3 p0 = pos[i0], p1 = pos[i1], c = pos[i2], mid = mul3(add3(p0, p1), .5f);
+    float s0, t0, s1, t1;
+    uv_of(g, A, mid, &s0, &t0); uv_of(g, A, c, &s1, &t1);
+    float d = sqrtf((s1 - s0) * (s1 - s0) + (t1 - t0) * (t1 - t0)), k = d > 0 ? 7 / d : 0;      /* seven texels wide */
+    if (k <= 0) return;
+    if (k > .5f) k = .5f;
+    V3 q[4] = {p0, p1, add3(p1, mul3(sub3(c, p1), k)), add3(p0, mul3(sub3(c, p0), k))};
+    static const u8 order[6] = {0, 1, 2, 0, 2, 3};
+    if (nout + 6 > MAX_OUT) return;
+    for (int n = 0; n < 6; n++) {
+        int m = order[n];
+        const GeoVtx *a = &g->vtx[m == 0 || m == 3 ? i0 : i1], *z = &g->vtx[i2];
+        float f = m > 1 ? k : 0;
+        MeshVtx *o = &out[nout++];
+        V3 N = corner_n[find_root(J->b * 3 + (u32)((J->side + (m == 0 || m == 3 ? 0 : 1)) % 3))];
+        o->p[0] = q[m].x; o->p[1] = q[m].y; o->p[2] = q[m].z; o->n[0] = N.x; o->n[1] = N.y; o->n[2] = N.z;
+        uv_of(g, A, q[m], &s0, &t0);
+        o->uv[0] = s0 / (float)x->w; o->uv[1] = t0 / (float)x->h;
+        o->c[0] = (u8)(((float)a->r * (1 - f) + (float)z->r * f) * 255 / 63); o->c[1] = (u8)(((float)a->g * (1 - f) + (float)z->g * f) * 255 / 63); o->c[2] = (u8)(((float)a->b * (1 - f) + (float)z->b * f) * 255 / 63);
+        o->c[3] = m > 1 ? 0 : 128;
     }
 }
 
@@ -210,6 +321,7 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
             root_[find_root(a)] = find_root(b);
         }
     }
+    find_joints(g, ne);
     memset(corner_n, 0, nt * 3 * sizeof *corner_n);
     for (u32 t = 0; t < nt; t++) {
         const Tri *T = &tri[t];
@@ -249,13 +361,31 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
     }
     qsort(order, g->npoly, sizeof *order, by_key);
     nout = 0;
-    int level = !set->round ? 1 : nt < 2500 ? 4 : nt < 6000 ? 3 : 2;
+    int level = !set->round ? 1 : nt < 7000 ? 3 : 2;
     MeshRun *cur = 0;
+    int joints = set->textures != HD_TEX_ORIGINAL && njoint;
     for (u32 o = 0; o < g->npoly; o++) {
         u32 i = (u32)order[o] & 0x3FFFF;
         const GeoPoly *p = &g->poly[i];
         u8 late = (u8)(order[o] >> 50 & 1);
+        if (joints && (late || o + 1 == g->npoly)) {        /* after the solid ones, before the see-through ones */
+            joints = 0; cur = 0;
+            qsort(joint, njoint, sizeof *joint, by_texture);
+            for (u32 k = 0; k < njoint && m->nrun < GEO_POLYS; k++) {
+                const GeoPoly *q = &g->poly[tri[joint[k].a].poly];
+                HdTex *t = g->tex[tri[joint[k].a].poly];
+                MeshRun *last = m->nrun ? &runs[m->nrun - 1] : 0;
+                if (!last || last->seam != 1 || last->tex != t || last->proj != q->proj || last->viewport != q->viewport || last->wrap != (q->tex >> 16 & 15)) {
+                    last = &runs[m->nrun++];
+                    *last = (MeshRun){q->attr & 0x3F1FF8F0u & ~(1u << 14), q->viewport, t, q->proj, 0, 0, 0, (u8)(q->tex >> 16 & 15), 1, {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT}, nout, 0};
+                }
+                draw_joint(g, &joint[k]);
+                last->count = nout - last->first;
+            }
+            if (!late) { o--; continue; }       /* the last one is still to come */
+        }
         if (p->hidden && late) continue;
+        if (m->nrun == GEO_POLYS) break;
         if (late && set->shadows && set->blobs && g->tex[i] && g->tex[i]->white) {
             const GeoVtx *q = &g->vtx[p->first];
             if (q->r <= 52 && q->g <= 52 && q->b <= 52 && q->b >= q->r) continue;
@@ -269,9 +399,29 @@ void mesh_build(const Geo *g, u32 disp, const HdSettings *set, Mesh *m) {
         HdTex *tex = g->tex[i];
         u32 attr = p->attr & 0x3F1FF8F0u;
         u8 fl = (u8)(flat[p->proj] != 0 | (line ? 2 : 0));
-        if (!cur || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
+        u8 wrap = (u8)(p->tex >> 16 & 15), seam = ground[i] ? 2 : 0, lim[4] = {NO_LIMIT, NO_LIMIT, NO_LIMIT, NO_LIMIT};
+        if (tex) {
+            /* Where a polygon ends just at the texture's edge, or at a border between two pictures that share one (in eighths of the texture's own
+             * grid, for cut-out ones), what lies beyond must not be mixed in. */
+            s32 lo[2] = {1 << 30, 1 << 30}, hi[2] = {-(1 << 30), -(1 << 30)};
+            for (u32 v = p->first; v < p->first + (u32)p->n; v++) {
+                const GeoVtx *q = &g->vtx[v];
+                const s32 at[2] = {q->s, q->t};
+                for (int k = 0; k < 2; k++) { if (at[k] < lo[k]) lo[k] = at[k]; if (at[k] > hi[k]) hi[k] = at[k]; }
+            }
+            for (int k = 0; k < 2; k++) {
+                s32 size = (s32)(k ? tex->h : tex->w) * 16;
+                int whole = !(tex->wrap >> k & 1);              /* the picture does not go on past its edge */
+                for (int e = 0; e < 2; e++) {
+                    s32 v = e ? hi[k] : lo[k], r = (v + 64) & ~127;     /* the nearest eighth texel */
+                    if (r < 0 || r > size || v - r > 8 || r - v > 8 || (e ? r == 0 : r == size)) continue;
+                    if (r == 0 || r == size ? whole : tex->cutout && tex->holes) lim[k * 2 + e] = (u8)(r / 128);
+                }
+            }
+        }
+        if (!cur || cur->wrap != wrap || memcmp(cur->lim, lim, 4) || cur->seam != seam || cur->attr != attr || cur->tex != tex || cur->viewport != p->viewport || cur->proj != p->proj || cur->hidden != p->hidden || cur->late != late || cur->flat != fl) {
             cur = &runs[m->nrun++];
-            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, nout, 0};
+            *cur = (MeshRun){attr, p->viewport, tex, p->proj, p->hidden, late, fl, wrap, seam, {lim[0], lim[1], lim[2], lim[3]}, nout, 0};
         }
         float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0;
         if (line) {
