@@ -22,11 +22,11 @@ static const char vs_full[] = HEAD "out vec2 q;void main(){vec2 p=vec2(float(gl_
 /* f: for the sun a world wrapped round a cylinder is laid out flat, or its shadows would swing as things roll towards the viewer */
 static const char vs_scene[] = PREC
 "layout(location=0)in vec3 p;layout(location=1)in vec3 n;layout(location=2)in vec2 uv;layout(location=3)in vec4 c;layout(location=4)in vec3 f0;\n"
-"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;uniform vec3 roll;uniform float ground;\n"
+"uniform mat4 P;uniform vec4 vp;uniform mat4 L;uniform float bias;uniform vec3 pull;uniform vec3 roll;uniform float ground,own;uniform vec3 sunv;\n"
 "out vec3 vn;out vec3 fn;out vec2 t;out vec4 col;out float w;out float wd;out vec3 sp;out vec3 pos;\n"
 "void main(){vec4 k=P*vec4(p,1.);\n"
 /* a layer lying on another: as if that much nearer, by the distance the DS allows; the ground: a little further off than what lies on it */
-"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;pos=p;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias,1.)).xyz*.5+.5;}";
+"if(pull.x!=0.)k.z=(pull.z/max(k.w-pull.x,k.w*.5)-pull.y)*k.w;gl_Position=vec4(k.xy*vp.xy+vp.zw*k.w,k.z,k.w);vn=n;t=uv;col=c;w=k.w;wd=k.w-pull.x;pos=p;vec3 f=f0,fm=n;if(roll.z>0.){vec2 u=normalize(p.yz-roll.xy);fm=vec3(n.x,dot(n.yz,u),dot(n.yz,vec2(-u.y,u.x)));}if(ground>0.){fm=vec3(0.,1.,0.);if(abs(f.y)<.3)f.y=0.;}fn=fm;sp=(L*vec4(f+fm*bias+sunv*own,1.)).xyz*.5+.5;}";
 static const char fs_scene[] = PREC
 "in vec3 vn;in vec3 fn;in vec2 t;in vec4 col;in float w;in float wd;in vec3 sp;in vec3 pos;\n"
 "layout(location=0)out vec4 o;layout(location=1)out vec4 a1;\n"
@@ -70,7 +70,7 @@ static const char fs_sun[] = HEAD "in vec2 t;uniform sampler2D tex;uniform int h
 /* contact shading: how much of the space above a point is filled, from the depths around it */
 static const char fs_ao[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D g,d0;uniform vec4 un;uniform vec2 asp;\n"
-/* rows of ground do not quite meet, and the step is not to be seen: ground does not shade ground.
+/* rows of ground do not quite meet, and the step is not to be seen: ground is shaded only by what stands higher than such a step.
  * the distance from the depth buffer, as the other copy is too coarse for a flat floor */
 "float far(vec2 u){float z=texture(d0,u).r;return z>=un.w?-1.:un.z==0.?z*4096.:un.z/(z*2.-1.+asp.y);}\n"
 "vec3 at(vec2 u,float w){return vec3((u*2.-1.)*un.xy*w,-w);}\n"
@@ -79,8 +79,8 @@ static const char fs_ao[] = HEAD
 " vec3 p=at(q,w);float R=.045,wr=R*2.*un.y*w,s=0.;\n"
 " ivec2 m=ivec2(gl_FragCoord.xy)&3;float ph=float((m.x*5+m.y*2+m.x*m.y*4)&15)/16.*6.2832;\n"
 " for(int i=0;i<12;i++){float k=(float(i)+.5)/12.,an=ph+float(i)*2.39996;vec2 u=q+vec2(cos(an),sin(an))*vec2(asp.x,1.)*R*sqrt(k)*(.3+.7*k);\n"
-"  float z=far(u);if(z<=0.||(gr&&texture(g,u).w>=1024.))continue;vec3 d=at(u,z)-p;float l=length(d);\n"
-"  s+=max(0.,dot(d,N)/max(l,1e-6)-.12)*max(0.,1.-l/wr);}\n"
+"  float z=far(u);if(z<=0.)continue;vec3 d=at(u,z)-p;float l=length(d);\n"
+"  s+=max(0.,(dot(d,N)-(gr?.2:0.))/max(l,1e-6)-.12)*max(0.,1.-l/wr);}\n"
 " o=vec4(clamp(1.-s*.26,0.,1.));}";
 static const char fs_blur[] = HEAD
 "in vec2 q;out vec4 o;uniform sampler2D ao,g;uniform vec2 px;\n"
@@ -166,8 +166,8 @@ static const char fs_screen[] = HEAD
 typedef struct { GLuint p; GLint u[40]; } Prog;
 static int depth_w, es32;             /* es32: OpenGL ES 3.2, which can smooth edges the way this needs */
 float gl_noise;                         /* tests: depths off by up to this much, in distance, to find surfaces that share a place */
-enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_LIM, U_NOISE, U_ROLL, U_GROUND };
-static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "lim", "noise", "roll", "ground", 0};
+enum { U_P, U_VP, U_L, U_BIAS, U_TOON, U_MODE, U_HASTEX, U_HIGH, U_CUTOUT, U_PART, U_WBUF, U_LIT, U_ALPHA, U_REF, U_ID, U_SHADE, U_SMAP, U_SUN, U_PULL, U_LIM, U_NOISE, U_ROLL, U_GROUND, U_OWN, U_SUNV };
+static const char *const scene_names[] = {"P", "vp", "L", "bias", "toon", "mode", "hastex", "high", "cutout", "part", "wbuf", "lit", "alpha", "ref", "id", "shade", "smap", "sun", "pull", "lim", "noise", "roll", "ground", "own", "sunv", 0};
 static Prog scenes[2], sunp;            /* scenes[1] writes the DS's own kind of depth, which is slower */
 static GLuint p_up, p_kuw, f_tex, t_mid, p_ao, p_blur, p_shade, p_post, p_rear, p_grow, p_screen;
 
@@ -502,7 +502,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         for (u32 i = 0; i < m.nrun; i++) {
             const MeshRun *q = &m.run[i];
             if (q->late || q->flat || (q->attr >> 4 & 3) == 3) continue;
-            if (q->seam || q->floor) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
+            if (q->seam == 1 || q->floor == 1) continue;      /* the ground's rows do not quite meet: each would draw a line on the next */
             use_texture(q->tex, q->wrap); glUniform1i(sunp.u[U_HASTEX], q->tex != 0 && q->tex->cutout);
             glDrawArrays(GL_TRIANGLES, (GLint)q->first, (GLsizei)q->count);
         }
@@ -540,7 +540,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
 
     glBindVertexArray(vao); glUseProgram(scene.p);
     glUniformMatrix4fv(scene.u[U_L], 1, 0, L); glUniform1f(scene.u[U_BIAS], texel * 1.5f); glUniform1f(scene.u[U_SMAP], 1.0f / SUN);
-    glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
+    glUniform3fv(scene.u[U_SUN], 1, sun); glUniform3fv(scene.u[U_SUNV], 1, sun); glUniform3fv(scene.u[U_ROLL], 1, m.roll);
     float light = m.light * 1.6f;                       /* the game darkens its colours at night: then the sun, or moon, casts less */
     glUniform1f(scene.u[U_SHADE], cast ? S->strength * (light > 1 ? 1 : light) : 0);
     float toon[96];
@@ -591,7 +591,9 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         glUniform1i(scene.u[U_HASTEX], q->tex != 0); glUniform1i(scene.u[U_CUTOUT], q->tex && q->tex->cutout);
         glUniform1i(scene.u[U_LIT], !q->flat);
         glUniform1f(scene.u[U_ID], (float)(id | (edges && (alpha == 31 || line) ? 64 : 0) | (q->attr >> 15 & 1) << 7));
-        glUniform1f(scene.u[U_GROUND], q->floor);
+        glUniform1f(scene.u[U_GROUND], q->floor == 1);
+        /* The map is too coarse for a head's shadow on itself, which would change with every breath: looked up from in front of the whole body. */
+        glUniform1f(scene.u[U_OWN], q->floor == 2 ? 2.2f : 0);
         use_texture(q->tex, q->wrap);
         /* half a texel of the game's is kept from what must not be mixed in */
         float lim[4] = {-1e6f, -1e6f, 1e6f, 1e6f};
@@ -602,7 +604,7 @@ static GLuint draw3d(HdSnap *n, const HdSettings *set, int w, int h) {     /* th
         int on = (q->attr >> 14 & 1) || q->seam == 1;
         const float *PP = m.proj[q->proj];
         if (on && fabsf(PP[11] + 1) < 1e-3f) { glDepthFunc(GL_LEQUAL); glDepthMask(0); glUniform3f(scene.u[U_PULL], .125f, PP[10], PP[14]); }
-        else { on = 0; glUniform3f(scene.u[U_PULL], q->floor && fabsf(PP[11] + 1) < 1e-3f ? -.05f : 0, PP[10], PP[14]); }
+        else { on = 0; glUniform3f(scene.u[U_PULL], q->floor == 1 && fabsf(PP[11] + 1) < 1e-3f ? -.05f : 0, PP[10], PP[14]); }
 #define DRAW() glDrawArrays(prim, (GLint)q->first, (GLsizei)q->count)
         if (mode == 3) {                /* the DS's own shadows: a mask in the stencil's top bit, then the shadow outside it, once */
             glEnable(GL_STENCIL_TEST); glDepthMask(0);

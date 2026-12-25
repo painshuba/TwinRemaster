@@ -22,7 +22,7 @@ final class Remaster {
     private static final String LOOK = "remaster.txt", SAVE = "game.sav", TEXTURES = "textures/";
     private static final long MOST = 4L << 30;      // unpacked: a damaged or hostile file must not fill the storage
 
-    boolean on = true, smooth2d = true, shading = true, shadows = true, round = true, wide = true, swap = false;
+    boolean on = true, smooth2d = false, shading = true, shadows = true, round = true, wide = true, swap = false;
     private String more = "";       // lines of the player's own, such as sun=-0.6,0.4,0.7 (right, up, towards the player) or shadow=0.4
     int size = 2, textures = 2;
 
@@ -37,7 +37,7 @@ final class Remaster {
                     case "picture": r.on = !v.equals("original"); break;
                     case "size": r.size = v.equals("4") ? 4 : v.equals("3") ? 3 : 2; break;
                     case "textures": r.textures = v.equals("original") ? 0 : v.equals("smooth") ? 1 : 2; break;
-                    case "smooth2d": r.smooth2d = !v.equals("no"); break;
+                    case "rounded2d": r.smooth2d = v.equals("yes"); break;     /* "smooth2d" of older versions was on without being asked for */
                     case "shading": r.shading = !v.equals("no"); break;
                     case "shadows": r.shadows = !v.equals("no"); break;
                     case "round": r.round = !v.equals("no"); break;
@@ -52,7 +52,7 @@ final class Remaster {
     }
 
     private String text() {
-        return "picture=" + (on ? "remastered" : "original") + "\nsize=" + size + "\ntextures=" + new String[]{"original", "smooth", "painted"}[textures] + "\nsmooth2d=" + yes(smooth2d)
+        return "picture=" + (on ? "remastered" : "original") + "\nsize=" + size + "\ntextures=" + new String[]{"original", "smooth", "painted"}[textures] + "\nrounded2d=" + yes(smooth2d)
             + "\nshading=" + yes(shading) + "\nshadows=" + yes(shadows) + "\nround=" + yes(round) + "\nwide=" + yes(wide) + "\nswap=" + yes(swap) + "\n" + more;
     }
 

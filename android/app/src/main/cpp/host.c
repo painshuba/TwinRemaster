@@ -460,7 +460,7 @@ static void picture(const char *t) {
     hd_profile(game_code, &s);
     s.scale = value(t, "size")[0] == '4' ? 4 : value(t, "size")[0] == '3' ? 3 : 2;
     s.textures = !strncmp(value(t, "textures"), "original", 8) ? HD_TEX_ORIGINAL : !strncmp(value(t, "textures"), "smooth", 6) ? HD_TEX_SMOOTH : HD_TEX_PAINTED;
-    s.smooth2d = yes(t, "smooth2d", 1); s.shading = yes(t, "shading", 1); s.shadows = yes(t, "shadows", 1); s.round = yes(t, "round", 1); s.wide = yes(t, "wide", 1);
+    s.smooth2d = yes(t, "rounded2d", 0); s.shading = yes(t, "shading", 1); s.shadows = yes(t, "shadows", 1); s.round = yes(t, "round", 1); s.wide = yes(t, "wide", 1);
     float x, y, z;
     if (sscanf(value(t, "sun"), "%f,%f,%f", &x, &y, &z) == 3 && x * x + y * y + z * z > 0) { s.sun[0] = x; s.sun[1] = y; s.sun[2] = z; }
     if (sscanf(value(t, "shadow"), "%f", &x) == 1 && x >= 0 && x <= 1) s.strength = x;

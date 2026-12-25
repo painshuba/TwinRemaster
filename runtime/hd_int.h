@@ -87,8 +87,8 @@ typedef struct { float p[3], n[3], uv[2]; u8 c[4]; float f[3]; } MeshVtx;      /
 typedef struct { u32 attr, viewport; HdTex *tex; u8 proj, hidden, late, flat, wrap, seam, lim[4], floor; u32 first, count; } MeshRun;
 /* flat: bit 0: drawn without a view: no light on it; bit 1: lines. wrap: TEXIMAGE_PARAM bits 16-19. lim: the part of the texture used, left, right, top,
  * bottom, in steps of 8 texels, NO_LIMIT where it may go on.
- * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. floor: ground that things lie on: drawn as if a little further off, and
- * without a shadow of its own */
+ * seam: 1 strips along the joints of the ground, the vertex colours' 4th byte their strength; 2 the ground they go on. floor: 1 ground that things lie on: drawn as if a little further off, and
+ * without a shadow of its own; 2 someone who moves about */
 typedef struct { MeshVtx *v; u32 nv; MeshRun *run; u32 nrun; float proj[GEO_PROJ][16]; int main_proj; float light; float roll[3], at[2]; } Mesh;
 /* roll: as in HdSettings when this scene is wrapped like that, or 0; at: where one of its blocks is, unrolled */
 void mesh_unroll(const float *roll, const float *p, float *flat);         /* a place, as if the ground were flat */

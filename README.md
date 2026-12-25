@@ -1,7 +1,7 @@
 # TwinRemaster
 
 Plays Nintendo DS games you own with a remastered picture, on two screens: 3D at the screen's own resolution with sun shadows, contact shading,
-rounder models and wide screen, textures enlarged and filtered, text and sprites smoothed. Made for the AYN Thor; works on other ARM64 devices with Android 11 or later.
+rounder models and wide screen, textures enlarged and filtered, text and sprites in their own sharp pixels (or rounded off). Made for the AYN Thor; works on other ARM64 devices with Android 11 or later.
 It is built on TwinNative, installs beside it, and keeps its own games and saves.
 
 **Status: early.** Animal Crossing: Wild World runs at full speed on an AYN Thor Max, and saves. No other commercial game has been tried.
@@ -15,7 +15,7 @@ It is built on TwinNative, installs beside it, and keeps its own games and saves
 
 1. Add game: a `.nds` file, or a `.twinhd` file made here. Tap it to play. The first start compiles the game.
 2. Back opens the menu. *Picture* switches between remastered and the original DS picture; *Picture settings* has the detail, the textures
-   (original, smooth, painted), and a switch each for smoothed text and sprites, sun shadows, contact shading, rounder models and wide screen. They are kept for each game,
+   (original, smooth, painted), and a switch each for rounded-off text and sprites, sun shadows, contact shading, rounder models and wide screen. They are kept for each game,
    and so is *Swap screens*: a game with its 3D on the bottom screen, such as Animal Crossing, gets wide screen when that is put on the large one.
 3. Long press a game, then *Create remastered file*: one `.twinhd` with the game, the remastered textures made so far, the picture settings and
    the save. Textures are kept when the game first shows them, so play first, and create the file again later to add more.
@@ -35,7 +35,7 @@ steps in when there is no OpenGL ES 3, without the new effects.
 
 - Wide screen shows what the game sends. A game that leaves out things beyond the DS's screen has them appear at the sides. Menus and other 2D pictures stay 4:3.
 - The sun's direction is a guess for games without a profile, and their own blob shadows stay. In a game whose camera turns, the shadows turn with it.
-- Textures are filtered, not repainted by AI. 2D art is smoothed, not redrawn.
+- Textures are filtered, not repainted by AI. 2D art keeps its pixels, or is rounded off, not redrawn.
 - Games that show 3D on both screens at once copy one of them through video memory: that one stays at the DS's resolution.
 - All of TwinNative's gaps: no Wi-Fi, microphone, DSi-only games or save states; timing is approximate; copy protection is untested.
 

@@ -275,7 +275,7 @@ public final class GameActivity extends Activity implements DisplayManager.Displ
         boolean chip = Native.graphicsChip();
         what.add("Detail: " + (chip ? look.size == 4 ? "highest" : look.size == 3 ? "high" : "normal (saves battery)" : look.size == 2 ? "2x (faster)" : "4x")); does.add(() -> look.size = look.size == 4 ? 2 : chip ? look.size + 1 : 4);
         what.add("Textures: " + new String[]{"original", "smooth", "painted"}[look.textures]); does.add(() -> look.textures = (look.textures + 1) % 3);
-        what.add("Smooth text and sprites: " + onOff(look.smooth2d)); does.add(() -> look.smooth2d = !look.smooth2d);
+        what.add("Round off text and sprites: " + onOff(look.smooth2d)); does.add(() -> look.smooth2d = !look.smooth2d);
         if (chip) {
             what.add("Sun shadows: " + onOff(look.shadows)); does.add(() -> look.shadows = !look.shadows);
             what.add("Contact shading and edge light: " + onOff(look.shading)); does.add(() -> look.shading = !look.shading);

@@ -229,7 +229,7 @@ void mesh_unroll(const float *roll, const float *p, float *f) {
 }
 /* Which polygons are ground of a scene wrapped round a cylinder, if it is such a scene (rooms are not). The game turns whole blocks of ground
  * about the cylinder's axis, so a block's matrix tells exactly where that is and how far it has turned; anything less exact makes shadows tremble. */
-static u8 level_[GEO_POLYS];
+static u8 level_[GEO_POLYS], kind_of[GEO_MTX];
 static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
     static u16 uses[GEO_MTX];
     const float *C = set->roll;
@@ -244,11 +244,19 @@ static void find_floor(const Geo *g, const HdSettings *set, Mesh *m) {
         else if (k == best) uses[k] = 0;
     }
     if (!g->nmtx || uses[best] < 8) return;
+    /* What moves about is built from parts of its own size, or turned about more than the ground's axis; trees, houses and fences are neither.
+     * Only the blocks of ground are enlarged: the top of a head, or a roof, is level too and yet no ground. */
+    for (u32 k = 0; k < g->nmtx; k++) {
+        const s32 *A = g->mtx[k];
+        float size = sqrtf((float)A[4] * (float)A[4] + (float)A[5] * (float)A[5] + (float)A[6] * (float)A[6]) / 4096;
+        kind_of[k] = size > 1.5f ? 2 : size < .97f || abs(A[1]) + abs(A[2]) + abs(A[4]) + abs(A[8]) > 256;
+    }
     const s32 *M = g->mtx[best];
     m->roll[0] = (float)M[13] / 4096; m->roll[1] = (float)M[14] / 4096; m->roll[2] = C[2];
     m->at[0] = (float)M[12] / 4096; m->at[1] = C[2] * atan2f((float)M[6], (float)M[5]);
     for (u32 i = 0; i < g->npoly; i++) {
         const GeoPoly *p = &g->poly[i];
+        if (kind_of[p->mtx] != 2) { if (kind_of[p->mtx]) level_[i] = 2; continue; }
         if (p->hidden || (p->attr >> 4 & 3) == 3 || (p->attr >> 16 & 31) != 31 || p->proj != m->main_proj || (g->tex[i] && (g->tex[i]->holes || !g->tex[i]->cutout))) continue;
         level_[i] = first_tri[i] < first_tri[i + 1];
         for (u32 t = first_tri[i]; t < first_tri[i + 1]; t++) {
